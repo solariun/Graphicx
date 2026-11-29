@@ -610,6 +610,20 @@ int Plot::columnOf(double x) const {
 
 namespace {
 
+// Plot::Style::Shaded: how much of the line's colour the cells' background
+// takes at the top of the plot and at the floor.
+const double kGlowTop = 0.45;
+const double kGlowBottom = 0.05;
+const int kDotRows = 4;  // braille dots per cell, vertically
+
+// Plot::Style::Ascii: the characters for a value high, in the middle and
+// low inside its cell, and the one joining rows.
+const char kAsciiHigh = '\'';
+const char kAsciiMid = '-';
+const char kAsciiLow = '_';
+const char kAsciiJoin = '|';
+const int kAsciiLevels = 3;
+
 // Relative luminance (0 dark .. 1 light) of a colour, for a readable ink.
 double luminance(Rgb c) {
     const double kR = 0.2126, kG = 0.7152, kB = 0.0722, kFull = 255.0;
@@ -684,9 +698,13 @@ void Plot::draw(Painter& p, const Theme& t, bool) {
         const Series& se = series[s];
         if (se.y.empty()) continue;
         Rgb color = se.useColor ? se.color : t.accent;
+        const bool ascii = style == Style::Ascii || style == Style::AsciiLine;
+        const bool glow = (style == Style::Shaded || style == Style::Ascii) && se.fill;
+        std::vector<int> top(glow ? static_cast<size_t>(a.width) : 0, -1);  // the lower of a cell's two dots
         int prevY = -1;
         size_t n = se.y.size();
-        for (int dx = 0; dx < dw; ++dx) {
+        if (ascii) drawAsciiSeries(p, a, se, lo, hi, color, glow ? &top : 0);
+        for (int dx = 0; dx < dw && !ascii; ++dx) {
             // Points covered by this dot column.
             size_t i0 = static_cast<size_t>(static_cast<double>(dx) * n / dw);
             size_t i1 = std::max(i0 + 1, static_cast<size_t>(static_cast<double>(dx + 1) * n / dw));
@@ -704,9 +722,24 @@ void Plot::draw(Painter& p, const Theme& t, bool) {
             int y = dh - 1 - static_cast<int>(f * (dh - 1) + 0.5);
             const bool filled = style == Style::Filled || (style == Style::AsSeries && se.fill);
             if (filled) dots.column(dx, y, dh - 1, lerp(t.background, color, 0.35));
+            if (glow) top[static_cast<size_t>(dx / 2)] = std::max(top[static_cast<size_t>(dx / 2)], y);
             if (prevY >= 0) dots.line(dx - 1, prevY, dx, y, color);
             else dots.set(dx, y, color);
             prevY = y;
+        }
+        // The glow: the cells wholly under the line (never one the line
+        // crosses, so it never shows above the dots), their background
+        // moved towards the line's colour by height, as a radio's display:
+        // kGlowTop at the top of the plot to kGlowBottom at the floor, so
+        // strong signals glow and the noise floor stays faint (over
+        // whatever is there: theme, bands, grid).
+        for (int cx = 0; glow && cx < a.width; ++cx) {
+            if (top[static_cast<size_t>(cx)] < 0) continue;  // (no data in this column)
+            const int row0 = (top[static_cast<size_t>(cx)] + kDotRows) / kDotRows;
+            for (int r = row0; r < a.height; ++r) {
+                const double f = a.height > 1 ? static_cast<double>(r) / (a.height - 1) : 1.0;
+                if (Cell* c = p.cell(a.x + cx, a.y + r)) c->bg = lerp(c->bg, color, kGlowTop + (kGlowBottom - kGlowTop) * f);
+            }
         }
     }
     Painter area = p.sub(a);
@@ -767,6 +800,39 @@ void Plot::draw(Painter& p, const Theme& t, bool) {
             x = std::max(a.x, std::min(x, a.right() - lw));
             p.text(x, a.bottom(), label, t.dim);
         }
+    }
+}
+
+// One series as plain ASCII, one character per cell column (the largest
+// value of the column's points when maxDecimation, else its first); fills
+// top (if given) with the dot row just above the line's cell, as the
+// braille path does, so the glow starts under the line's own cell.
+void Plot::drawAsciiSeries(Painter& p, const Rect& a, const Series& se, double lo, double hi, Rgb color,
+                           std::vector<int>* top) const {
+    const size_t n = se.y.size();
+    int prevRow = -1;
+    for (int cx = 0; cx < a.width; ++cx) {
+        const size_t i0 = static_cast<size_t>(static_cast<double>(cx) * n / a.width);
+        const size_t i1 = std::min(n, std::max(i0 + 1, static_cast<size_t>(static_cast<double>(cx + 1) * n / a.width)));
+        double v = se.y[std::min(i0, n - 1)];
+        if (maxDecimation)
+            for (size_t i = i0; i < i1; ++i)
+                if (!std::isnan(se.y[i]) && (std::isnan(v) || se.y[i] > v)) v = se.y[i];
+        if (std::isnan(v)) {
+            prevRow = -1;
+            continue;
+        }
+        const double f = std::max(0.0, std::min(1.0, (v - lo) / (hi - lo)));
+        const int levels = a.height * kAsciiLevels;
+        const int level = levels - 1 - static_cast<int>(f * (levels - 1) + 0.5);  // 0 = the top
+        const int row = level / kAsciiLevels, part = level % kAsciiLevels;
+        const char ch = part == 0 ? kAsciiHigh : part == 1 ? kAsciiMid : kAsciiLow;
+        // A steep step: | in this column over the rows between.
+        if (prevRow >= 0 && std::abs(row - prevRow) > 1)
+            for (int r = std::min(row, prevRow) + 1; r < std::max(row, prevRow); ++r) p.put(a.x + cx, a.y + r, kAsciiJoin, color);
+        p.put(a.x + cx, a.y + row, static_cast<unsigned char>(ch), color);
+        if (top) (*top)[static_cast<size_t>(cx)] = row * kDotRows + kDotRows - 1;
+        prevRow = row;
     }
 }
 

@@ -209,7 +209,7 @@ Example: [ui-layout.cpp](../examples/ui-layout.cpp)
 `Form` makes labelled fields, lays them out and BINDS each one to a
 variable: an edit writes the variable at once, and a variable the program
 changes shows in the field on the next frame. Consecutive buttons share a
-row. `onChange` runs after any field changed its variable.
+row, and wrap onto the next row when they do not fit. `onChange` runs after any field changed its variable.
 
 ```cpp
 std::string name = "radio";

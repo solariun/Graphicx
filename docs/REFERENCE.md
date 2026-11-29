@@ -1114,9 +1114,16 @@ plot.onMouse = [&](double x, double y, const gfx::ui::Event& e) { tune(x); };
 | `Marker(double atX = 0, Rgb c = rgb(255, 255, 255), const std::string& text = "")` | `= {x, colour, label}` also works |
 | `struct BandArea { double x0, x1; Rgb color; }` | a shaded background between x0 and x1 |
 | `BandArea(double from = 0, double to = 0, Rgb c = rgb(64, 64, 64))` | `= {x0, x1, colour}` also works |
+| `struct Span { double x0, x1; Rgb color; std::string label; }` | a labelled stretch of x in the spans' strip |
+| `Span(double from = 0, double to = 0, Rgb c = rgb(64, 64, 64), const std::string& text = "")` | |
 | `std::vector<Series> series` | |
 | `std::vector<Marker> markers` | |
 | `std::vector<BandArea> bands` | |
+| `std::vector<Span> spans` | one row at the top of the plot area: each span its colour, its label centred when it fits (black or white ink by the colour's luminance); later spans over earlier ones; drawn under the markers (a band plan) |
+| `bool spansAtBottom` | the strip on the bottom row instead (default false) |
+| `bool markerLabelsAtBottom` | marker labels on the bottom row (default false); a label moves one row inwards when the strip is on its edge |
+| `enum class Style { AsSeries, Line, Filled, Shaded, Ascii, AsciiLine }` | how the series are drawn (below) |
+| `Style style` | `AsSeries` (default): each series by its `fill`; `Line`: every series a thin dotted line; `Filled`: every series filled with dots; `Shaded`: a thin dotted line over a soft glow of its own colour for series with `fill` (the cells' background, only under the line, 45 % of the colour at the top of the plot to 5 % at the floor, blended into the theme); `Ascii`: the same glow under a plain ASCII line (`'` `-` `_` by the height in the cell, `|` on steep steps; no braille); `AsciiLine`: the ASCII line alone, background untouched |
 | `double xMin, xMax` | x range (default 0, 1) |
 | `double yMin, yMax` | y range; equal = automatic (default 0, 0) |
 | `bool showAxes, showGrid` | axis labels left and bottom; grid lines (default true) |
@@ -2183,7 +2190,7 @@ area.
 | `Form& slider(const std::string& label, int min, int max, int* value, int step = 1)` | an integer `Slider` |
 | `Form& check(const std::string& label, bool* value)` | a `Toggle` |
 | `Form& choice(const std::string& label, const std::vector<std::string>& options, int* value)` | a `Dropdown` bound to the index |
-| `Form& button(const std::string& label, std::function<void()> onPress)` | a `Button`; consecutive buttons share a row |
+| `Form& button(const std::string& label, std::function<void()> onPress)` | a `Button`; consecutive buttons share a row, wrapping onto the next row when they do not fit |
 | `Form& separator(const std::string& title = "")` | a section title line (empty row above unless first); empty = a plain line |
 | `Form& section(const std::string& title, bool open = true)` | a collapsible section: `▼ title` / `▶ title`; a click on it folds or unfolds the fields up to the next separator or section (closed fields take no rows and no focus) |
 | `bool setSectionOpen(title, open)` / `bool sectionOpen(title) const` | open or close a section by its title / whether it is open |

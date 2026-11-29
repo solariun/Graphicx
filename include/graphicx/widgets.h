@@ -517,8 +517,16 @@ public:
     std::vector<Span> spans;
     bool spansAtBottom;
     // How the series are drawn: as each Series says (its fill), or all as a
-    // thin dotted line, or all filled down to the bottom.
-    enum class Style { AsSeries, Line, Filled };
+    // thin dotted line, or all filled down to the bottom with dots, or
+    // Shaded: a thin dotted line over a soft glow of its own colour (the
+    // cells' background, strongest under the line and fading to the
+    // bottom, blended into the theme's background) for every series that
+    // has fill; the others a thin line.  Ascii: the same, with the line in
+    // plain ASCII instead of braille dots (' - _ by the height inside the
+    // cell, | joining steep steps), for terminals and fonts without
+    // braille; the glow is the cells' background as in Shaded.  AsciiLine:
+    // the ASCII line alone, the background untouched (as Line for braille).
+    enum class Style { AsSeries, Line, Filled, Shaded, Ascii, AsciiLine };
     Style style;
     // Marker labels on the bottom row instead of the top one.  When labels
     // and spans would share a row, the labels move one row inwards.
@@ -562,6 +570,8 @@ public:
     bool handle(const Event& e);
 
 private:
+    void drawAsciiSeries(Painter& p, const Rect& a, const Series& se, double lo, double hi, Rgb color,
+                         std::vector<int>* top) const;
     double autoLo_, autoHi_;
     bool haveAuto_;
 };

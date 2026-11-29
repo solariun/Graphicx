@@ -16,6 +16,7 @@
 // ============================================================================
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include "graphicx/canvas.h"
@@ -482,6 +483,83 @@ void testWidgets() {
         CHECK(filledCells[0] == 20);  // AsSeries + fill: the bottom row filled
         CHECK(filledCells[1] == 0);   // Line: nothing below the trace
         CHECK(filledCells[2] == 20);  // Filled: filled although the series says not
+    }
+
+    // Plot::Style::Shaded: a soft glow of the line's colour under it, by
+    // height, never in a cell the line crosses, and in the theme's colours.
+    {
+        const char* themeNames[2] = {"amber", "cyan"};
+        for (int k = 0; k < 2; ++k) {
+            const gfx::Theme th = gfx::theme(themeNames[k]);
+            Plot sp;
+            sp.showAxes = sp.showGrid = false;
+            sp.bounds = rect(0, 0, 10, 8);
+            sp.xMin = 0;
+            sp.xMax = 1;
+            sp.yMin = 0;
+            sp.yMax = 1;
+            sp.style = Plot::Style::Shaded;
+            std::vector<double> y(20, 0.2);  // low on the left half...
+            for (int i = 10; i < 20; ++i) y[static_cast<size_t>(i)] = 0.9;  // ...high on the right
+            sp.series.push_back(Plot::Series(y, true));  // fill: shaded (theme accent)
+            Plot::Series peak(std::vector<double>(20, 0.5), kRed);  // no fill: a plain line
+            sp.series.push_back(peak);
+            Surface ss(10, 8, th.background);
+            Painter p2(ss);
+            sp.draw(p2, th, false);
+            const Rgb bg = th.background;
+            CHECK(ss.at(8, 0).bg == bg);                      // the line's own cell (top row): no glow above or in it
+            CHECK(ss.at(8, 2).bg != bg && ss.at(8, 7).bg != bg);  // under the high line: glow down to the floor
+            CHECK(ss.at(2, 2).bg == bg);                      // above the low line: nothing
+            // Stronger higher up, and towards the theme's accent (not red).
+            const Rgb hi = ss.at(8, 2).bg, lo = ss.at(8, 7).bg;
+            const int dHi = std::abs(hi.r - bg.r) + std::abs(hi.g - bg.g) + std::abs(hi.b - bg.b);
+            const int dLo = std::abs(lo.r - bg.r) + std::abs(lo.g - bg.g) + std::abs(lo.b - bg.b);
+            CHECK(dHi > dLo && dLo > 0);
+            CHECK(hi == gfx::lerp(bg, th.accent, 0.45 + (0.05 - 0.45) * 2.0 / 7.0));
+        }
+    }
+
+    // Plot::Style::Ascii: plain characters for the line (no braille), | on
+    // a steep step, and the glow under it in the background.
+    {
+        const gfx::Theme th = gfx::theme("cyan");
+        Plot sp;
+        sp.showAxes = sp.showGrid = false;
+        sp.bounds = rect(0, 0, 10, 8);
+        sp.xMin = 0;
+        sp.xMax = 1;
+        sp.yMin = 0;
+        sp.yMax = 1;
+        sp.style = Plot::Style::Ascii;
+        std::vector<double> y(10, 0.0);  // the floor: _ in the bottom cell
+        for (int i = 5; i < 10; ++i) y[static_cast<size_t>(i)] = 1.0;  // the top: ' in the top cell
+        sp.series.push_back(Plot::Series(y, true));
+        Surface ss(10, 8, th.background);
+        Painter p2(ss);
+        sp.draw(p2, th, false);
+        bool asciiOnly = true, anyLine = false;
+        for (int yy = 0; yy < 8; ++yy)
+            for (int xx = 0; xx < 10; ++xx) {
+                const std::uint32_t ch = ss.at(xx, yy).ch;
+                asciiOnly = asciiOnly && ch < 128;
+                anyLine = anyLine || ch == '\'' || ch == '-' || ch == '_';
+            }
+        CHECK(asciiOnly && anyLine);                                   // only ASCII, the line drawn
+        CHECK(ss.at(7, 0).ch == '\'' && ss.at(7, 0).fg == th.accent);  // high value: ' at the top, theme colour
+        CHECK(ss.at(2, 7).ch == '_');                                  // low value: _ at the bottom
+        CHECK(ss.at(5, 3).ch == '|');                                  // the steep step joined
+        CHECK(ss.at(7, 0).bg == th.background && ss.at(7, 1).bg != th.background && ss.at(7, 7).bg != th.background);
+        CHECK(ss.at(2, 6).bg == th.background);                        // nothing above the low line        // AsciiLine: the same characters, no background at all.
+        sp.style = Plot::Style::AsciiLine;
+        Surface sl(10, 8, th.background);
+        Painter p3(sl);
+        sp.draw(p3, th, false);
+        bool plain = true;
+        for (int yy = 0; yy < 8; ++yy)
+            for (int xx = 0; xx < 10; ++xx) plain = plain && sl.at(xx, yy).bg == th.background;
+        CHECK(plain);
+        CHECK(sl.at(7, 0).ch == '\'' && sl.at(2, 7).ch == '_' && sl.at(5, 3).ch == '|');
     }
 
     // Plot::spans: a strip with labels at the top (or bottom); marker

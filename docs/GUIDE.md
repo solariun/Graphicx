@@ -935,6 +935,15 @@ Things worth knowing:
   program does.
 - **Markers and bands** are made in one line:
   `Plot::Marker(x, colour, "label")`, `Plot::BandArea(from, to, colour)`.
+- **A labelled strip** (a band plan along a spectrum):
+  `plot.spans.push_back(Plot::Span(from, to, colour, "40 m"));` draws one
+  row at the top (`spansAtBottom` for the bottom) with each name centred
+  where it fits.
+- **How the line looks** is `plot.style`: `Line` (thin dots), `Shaded` (thin
+  dots over a soft glow of the theme's colour, brighter for higher values,
+  as a radio's display), `Ascii` (the same glow under a plain `' - _ |`
+  line, for terminals without braille), `AsciiLine` (that line alone, no
+  glow), `Filled`, or `AsSeries` (each series' own `fill`, the default).
 - **Colours** come from the theme: the series without `useColor` use the
   accent colour, the waterfall and the heat map use `Theme::colormap`, the
   zones use good / warn / bad. `setColormap()` picks a fixed colour scale.
