@@ -17,12 +17,22 @@
 //  * Mouse coordinates in handle() are local (App subtracts bounds.x/y).
 //  * Keep keyboard and mouse equivalent: everything clickable should also
 //    be reachable with Tab, arrows, Enter and Space.
+//  * Callbacks run as copies when they may replace or destroy their owner
+//    (Button::onPress, Menu::onPick, Dialog::onClose, key bindings); text
+//    typed into TextInput is filtered with isSafeCodePoint(); doubles from
+//    data become columns through toColumn() (never a raw int cast).
 // ============================================================================
 #include "graphicx/widgets.h"
 
+#include "graphicx/actions.h"
+#include "graphicx/dialogs.h"
+#include "graphicx/layout.h"
+
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 
 #include <poll.h>
@@ -38,6 +48,15 @@ using terminal::MouseButton;
 namespace {
 
 double nan() { return std::numeric_limits<double>::quiet_NaN(); }
+
+// A column / cell from a double that may be NaN or huge (data values):
+// limited to +-2^30, NaN gives `nanValue` (no undefined conversion).
+int toColumn(double v, int nanValue) {
+    if (v != v) return nanValue;
+    if (v > 1073741824.0) return 1073741824;
+    if (v < -1073741824.0) return -1073741824;
+    return static_cast<int>(v);
+}
 
 std::string fmt(const char* format, double v) {
     char buf[64];
@@ -69,6 +88,8 @@ Rgb textColor(const Widget& w, const Theme& t) { return w.enabled ? t.text : t.d
 // ------------------------------------------------------------------ Widget --
 
 Widget::Widget() : bounds(rect(0, 0, 0, 0)), visible(true), enabled(true), app_(0) {}
+
+Extent Widget::preferredSize(int, int) const { return extent(0, 0); }
 Widget::~Widget() {
     if (app_) app_->remove(*this);
 }
@@ -77,6 +98,7 @@ Widget::~Widget() {
 
 App::App(const Theme& theme)
     : autoFocus(true),
+      mouseMotion(false),
       theme_(theme),
       focus_(0),
       capture_(0),
@@ -84,13 +106,29 @@ App::App(const Theme& theme)
       quit_(false),
       cursorWanted_(false),
       cursorX_(0),
-      cursorY_(0) {}
+      cursorY_(0),
+      fixedColumns_(0),
+      fixedRows_(0),
+      nextTimer_(0),
+      noticeUntil_(0),
+      noticeTone_(Tone::Normal),
+      noticeShown_(false) {}
+
+void App::adopt(Widget& w) {
+    if (w.app_ && w.app_ != this) w.app_->remove(w);  // one App at a time
+    w.app_ = this;
+    if (std::find(known_.begin(), known_.end(), &w) == known_.end()) known_.push_back(&w);
+}
+
+bool App::attached(const Widget* w) const {
+    return w && std::find(known_.begin(), known_.end(), w) != known_.end();
+}
 
 void App::add(Widget& w) {
     if (std::find(widgets_.begin(), widgets_.end(), &w) != widgets_.end()) return;
+    adopt(w);
     widgets_.push_back(&w);
-    w.app_ = this;
-    if (autoFocus && !focus_ && w.focusable()) focus_ = &w;
+    if (autoFocus && !focus_ && w.focusable() && w.focusOnClick()) focus_ = &w;  // toolbars wait for Tab
 }
 
 void App::remove(Widget& w) {
@@ -99,29 +137,44 @@ void App::remove(Widget& w) {
         if (popups_[i] == &w) {
             popups_.erase(popups_.begin() + static_cast<long>(i));
             modal_.erase(modal_.begin() + static_cast<long>(i));
+            // Keep focusBefore_ aligned with popups_ (one entry each); the
+            // popup opened over this one goes back to where this one would.
+            if (i < focusBefore_.size()) {
+                if (i + 1 < focusBefore_.size() && focusBefore_[i + 1] == &w) focusBefore_[i + 1] = focusBefore_[i];
+                focusBefore_.erase(focusBefore_.begin() + static_cast<long>(i));
+            }
             break;
         }
     }
-    if (focus_ == &w) focus_ = 0;
+    for (size_t i = 0; i < focusBefore_.size(); ++i)
+        if (focusBefore_[i] == &w) focusBefore_[i] = 0;
+    known_.erase(std::remove(known_.begin(), known_.end(), &w), known_.end());
+    if (focus_ == &w) focus_ = popups_.empty() ? 0 : popups_.back();
     if (capture_ == &w) capture_ = 0;
-    w.app_ = 0;
+    if (w.app_ == this) w.app_ = 0;
 }
 
 void App::openPopup(Widget& w, bool modal) {
     closePopup(w);
+    adopt(w);
+    focusBefore_.push_back(focus_);
     popups_.push_back(&w);
     modal_.push_back(modal);
-    w.app_ = this;
     focus_ = &w;
 }
 
 void App::closePopup(Widget& w) {
     for (size_t i = 0; i < popups_.size(); ++i) {
         if (popups_[i] == &w) {
+            Widget* before = i < focusBefore_.size() ? focusBefore_[i] : 0;
             popups_.erase(popups_.begin() + static_cast<long>(i));
             modal_.erase(modal_.begin() + static_cast<long>(i));
+            if (i < focusBefore_.size()) focusBefore_.erase(focusBefore_.begin() + static_cast<long>(i));
             if (focus_ == &w) {
-                focus_ = popups_.empty() ? 0 : popups_.back();
+                // Back to where the keys were before the popup (if that
+                // widget is still around), else the popup below.
+                focus_ = !popups_.empty() ? popups_.back() : 0;
+                if (popups_.empty() && attached(before)) focus_ = before;
                 if (!focus_ && autoFocus) {
                     std::vector<Widget*> f = focusables();
                     if (!f.empty()) focus_ = f[0];
@@ -173,6 +226,7 @@ Widget* App::widgetAt(int x, int y) {
 }
 
 bool App::dispatch(const Event& e) {
+    if (eventFilter && eventFilter(e)) return true;
     if (e.type == EventType::Resize) {
         needLayout_ = true;
         display_.invalidate();
@@ -200,7 +254,7 @@ bool App::dispatch(const Event& e) {
         if (!target || !target->enabled) return false;
         if (e.action == MouseAction::Press && e.button != MouseButton::WheelUp && e.button != MouseButton::WheelDown) {
             capture_ = target;
-            if (target->focusable()) focus_ = target;
+            if (target->focusable() && target->focusOnClick()) focus_ = target;
         }
         Event local = e;
         local.x -= target->bounds.x;
@@ -229,27 +283,34 @@ bool App::dispatch(const Event& e) {
     for (size_t i = 0; i < bindings_.size(); ++i) {
         const Binding& b = bindings_[i];
         if (b.key == e.key && b.ctrl == e.ctrl && b.alt == e.alt) {
-            b.action();
+            // A copy: the action may call bindKey (which can move the list).
+            std::function<void()> action = b.action;
+            if (action) action();
             return true;
         }
     }
+    if (popups_.empty() && actions_ && actions_->handleKey(e)) return true;
     if (onUnhandled) onUnhandled(e);
     return false;
 }
 
 void App::frame(std::string& out) {
-    terminal::Size s = terminal::size();
-    if (s.columns != surface_.width() || s.rows != surface_.height()) {
-        surface_.resize(s.columns, s.rows, theme_.background);
+    runTimers();
+    const Rect scr = this->screen();
+    if (scr.width != surface_.width() || scr.height != surface_.height()) {
+        surface_.resize(scr.width, scr.height, theme_.background);
         needLayout_ = true;
     }
     if (needLayout_) {
         needLayout_ = false;
-        if (onLayout) onLayout(rect(0, 0, s.columns, s.rows));
+        if (onLayout) onLayout(scr);
     }
+    // The layout tree: every frame (hidden widgets collapse, toolbars wrap).
+    if (layout_) layout_->apply(scr);
     surface_.clear(theme_.background, theme_.text);
     Painter screen(surface_);
     cursorWanted_ = false;
+    noticeShown_ = false;
     if (onDrawBackground) onDrawBackground(screen);
     for (size_t i = 0; i < widgets_.size(); ++i) {
         Widget* w = widgets_[i];
@@ -264,6 +325,7 @@ void App::frame(std::string& out) {
         Painter p = screen.sub(w->bounds);
         w->draw(p, theme_, w == focus_);
     }
+    drawToast(screen);
     if (onDrawOverlay) onDrawOverlay(screen);
     if (cursorWanted_) display_.showCursor(cursorX_, cursorY_);
     else display_.hideCursor();
@@ -296,6 +358,14 @@ void App::run(terminal::Session& session, int fps, std::function<void()> onTick)
 
 Label::Label(const std::string& t, Align a) : text(t), align(a), wrap(false), useColor(false), color(rgb(255, 255, 255)), attrs(Plain) {}
 
+Extent Label::preferredSize(int availableWidth, int) const {
+    if (!wrap) return extent(columns(text), 1);
+    std::vector<std::string> lines = gfx::ui::wrap(text, std::max(1, availableWidth));
+    int w = 0;
+    for (size_t i = 0; i < lines.size(); ++i) w = std::max(w, columns(lines[i]));
+    return extent(w, std::max(1, static_cast<int>(lines.size())));
+}
+
 void Label::draw(Painter& p, const Theme& t, bool) {
     Rgb c = useColor ? color : textColor(*this, t);
     if (wrap) p.paragraph(p.bounds(), text, c, attrs);
@@ -309,6 +379,14 @@ void Panel::draw(Painter& p, const Theme& t, bool) {
     std::string head = title.empty() ? title : " " + title + " ";
     p.box(p.bounds(), t.border, border, head);
     if (!title.empty() && p.width() > 4) p.text(rect(2, 0, p.width() - 4, 1), head, t.accent, Align::Left, Bold);
+}
+
+bool Panel::handle(const Event& e) {
+    if (onTitleClick && e.type == EventType::Mouse && e.y == 0 && e.button == MouseButton::Left && e.action == MouseAction::Press) {
+        onTitleClick();
+        return true;
+    }
+    return false;
 }
 
 void Separator::draw(Painter& p, const Theme& t, bool) {
@@ -336,12 +414,28 @@ void StatusBar::addRight(const std::string& text, Rgb fg, Rgb bg) {
 void StatusBar::draw(Painter& p, const Theme& t, bool) {
     p.fill(rect(0, 0, p.width(), 1), t.panel);
     int x = 0;
+    // The App's notice first (App::notify), in its tone.
+    if (showNotices && app() && app()->noticeActive()) {
+        const Tone tone = app()->noticeTone();
+        Rgb bg = tone == Tone::Bad ? t.bad : tone == Tone::Warn ? t.warn : tone == Tone::Good ? t.good : t.accent;
+        x = p.text(x, 0, " " + app()->notice() + " ", t.accentText, bg);
+        app()->noticeShown();
+    }
     for (size_t i = 0; i < left.size(); ++i) {
         const Segment& s = left[i];
         std::string text = " " + s.text + " ";
         x = p.text(x, 0, text, s.useColors ? s.fg : t.text, s.useColors ? s.bg : t.panel) ;
     }
     int rx = p.width();
+    // The focused widget's tooltip, rightmost (Widget::tooltip).
+    if (showTooltips && app() && app()->focused() && !app()->focused()->tooltip.empty()) {
+        std::string tip = " " + app()->focused()->tooltip + " ";
+        const int tw = std::min(columns(tip), std::max(0, p.width() - x));
+        if (tw > 2) {
+            rx -= tw;
+            p.text(rect(rx, 0, tw, 1), tip, t.text, Align::Left, Italic);
+        }
+    }
     for (size_t i = right.size(); i-- > 0;) {
         const Segment& s = right[i];
         std::string text = " " + s.text + " ";
@@ -484,7 +578,13 @@ Plot::Plot()
       showGrid(true),
       xTicks(4),
       yTicks(4),
-      maxDecimation(true) {}
+      maxDecimation(true),
+      symmetric(false),
+      rangeFall(0),
+      minSpan(0),
+      autoLo_(0),
+      autoHi_(1),
+      haveAuto_(false) {}
 
 Rect Plot::plotArea() const {
     if (!showAxes) return rect(0, 0, bounds.width, bounds.height);
@@ -501,7 +601,8 @@ double Plot::xAt(int column) const {
 int Plot::columnOf(double x) const {
     Rect a = plotArea();
     if (xMax == xMin) return a.x;
-    return a.x + static_cast<int>(std::floor((x - xMin) / (xMax - xMin) * a.width));
+    // NaN (or a NaN range) gives a column left of the area: not drawn.
+    return Rect::addClamped(a.x, toColumn(std::floor((x - xMin) / (xMax - xMin) * a.width), -1));
 }
 
 void Plot::draw(Painter& p, const Theme& t, bool) {
@@ -521,7 +622,28 @@ void Plot::draw(Painter& p, const Theme& t, bool) {
                 hi = std::max(hi, v);
                 any = true;
             }
+        if (symmetric) {
+            const double m = std::max(std::fabs(lo), std::fabs(hi)) * 1.15;
+            lo = -m;
+            hi = m;
+        }
+        if (minSpan > 0 && hi - lo < minSpan) {
+            const double c = symmetric ? 0 : (lo + hi) / 2;
+            lo = c - minSpan / 2;
+            hi = c + minSpan / 2;
+        }
         if (hi == lo) hi = lo + 1;
+        // Smooth: grow at once, shrink slowly.
+        if (rangeFall > 0 && haveAuto_ && any) {
+            autoLo_ = lo < autoLo_ ? lo : autoLo_ + rangeFall * (lo - autoLo_);
+            autoHi_ = hi > autoHi_ ? hi : autoHi_ + rangeFall * (hi - autoHi_);
+            lo = autoLo_;
+            hi = autoHi_;
+        } else if (any) {
+            autoLo_ = lo;
+            autoHi_ = hi;
+            haveAuto_ = true;
+        }
     }
 
     // Shaded bands (background), then grid.
@@ -622,12 +744,22 @@ bool Plot::handle(const Event& e) {
 
 // --------------------------------------------------------------- Waterfall --
 
-Waterfall::Waterfall() : low(-110), high(-30), useThemeMap(true), map(Colormap::Classic), tableMap_(Colormap::Classic), hasTable_(false) {}
+Waterfall::Waterfall()
+    : low(-110), high(-30), useThemeMap(true), map(Colormap::Classic), keepRows(0), tableMap_(Colormap::Classic), hasTable_(false) {}
 
 void Waterfall::ensureSize() {
     int w = std::max(1, bounds.width), h = std::max(1, bounds.height * 2);
     if (history_.width() == w && history_.height() == h) return;
     Image next(w, h, rgb(0, 0, 0));
+    if (!rows_.empty()) {
+        // Rows kept (keepRows, or added before the widget had a size):
+        // drawn again at the new size, sharp.
+        history_ = next;
+        ensureTable();
+        for (size_t i = 0; i < rows_.size() && static_cast<int>(i) < h; ++i) paintRow(static_cast<int>(i), rows_[i]);
+        if (keepRows == 0 && !bounds.empty()) rows_.clear();  // they were only waiting for a size
+        return;
+    }
     // Keep what fits of the old history (stretched horizontally).
     if (!history_.empty()) {
         Canvas c(next);
@@ -637,33 +769,63 @@ void Waterfall::ensureSize() {
     history_ = next;
 }
 
-void Waterfall::clear() { history_ = Image(); }
-
-void Waterfall::addRow(const std::vector<float>& values) {
-    ensureSize();
-    if (values.empty()) return;
+void Waterfall::ensureTable() {
     Colormap m = map;
     if (!hasTable_ || tableMap_ != m) {
         table_ = colormapTable(m, 256);
         tableMap_ = m;
         hasTable_ = true;
     }
-    Canvas c(history_);
-    c.scroll(rect(0, 0, history_.width(), history_.height()), 0, 1, rgb(0, 0, 0));
-    int w = history_.width();
-    size_t n = values.size();
-    Rgb* row = history_.row(0);
+}
+
+void Waterfall::paintRow(int y, const std::vector<float>& values) {
+    const int w = history_.width();
+    const size_t n = values.size();
+    if (n == 0 || y < 0 || y >= history_.height()) return;
+    Rgb* row = history_.row(y);
     double span = high - low;
-    if (span == 0) span = 1;
+    if (span == 0 || !(span == span)) span = 1;
     for (int x = 0; x < w; ++x) {
         size_t i0 = static_cast<size_t>(static_cast<double>(x) * n / w);
         size_t i1 = std::min(n, std::max(i0 + 1, static_cast<size_t>(static_cast<double>(x + 1) * n / w)));
         float v = values[std::min(i0, n - 1)];
         for (size_t i = i0; i < i1; ++i) v = std::max(v, values[i]);
         double f = (v - low) / span;
+        if (!(f == f)) f = 0;  // NaN
         int k = static_cast<int>(std::max(0.0, std::min(1.0, f)) * 255 + 0.5);
         row[x] = table_[static_cast<size_t>(k)];
     }
+}
+
+void Waterfall::clear() {
+    history_ = Image();
+    rows_.clear();
+}
+
+void Waterfall::addRow(const std::vector<float>& values) {
+    if (values.empty()) return;
+    // Before the widget has a size, rows wait (up to 1024) and are drawn
+    // when it gets one; with keepRows they are kept for exports anyway.
+    const bool sized = !bounds.empty();
+    const size_t keep = sized ? keepRows : std::max<size_t>(keepRows, 1024);
+    if (keep > 0) {
+        rows_.push_front(values);
+        while (rows_.size() > keep) rows_.pop_back();
+    }
+    if (!sized) {
+        history_ = Image();
+        return;
+    }
+    const bool resized = history_.width() != std::max(1, bounds.width) || history_.height() != std::max(1, bounds.height * 2);
+    if (resized && keep > 0) {  // rebuilt from rows_, which already hold this row
+        ensureSize();
+        return;
+    }
+    ensureSize();
+    ensureTable();
+    Canvas c(history_);
+    c.scroll(rect(0, 0, history_.width(), history_.height()), 0, 1, rgb(0, 0, 0));
+    paintRow(0, values);
 }
 
 void Waterfall::draw(Painter& p, const Theme& t, bool) {
@@ -673,7 +835,7 @@ void Waterfall::draw(Painter& p, const Theme& t, bool) {
     ensureSize();
     p.image(p.bounds(), history_, PixelMode::HalfBlocks, Filter::Nearest);
     for (size_t m = 0; m < markers.size(); ++m) {
-        int x = static_cast<int>(markers[m].x * p.width());
+        int x = toColumn(markers[m].x * p.width(), -1);  // NaN / huge: off the widget
         if (x < 0 || x >= p.width()) continue;
         for (int y = 0; y < p.height(); ++y) {
             Cell* c = p.cell(x, y);
@@ -709,13 +871,22 @@ void BigText::draw(Painter& p, const Theme& t, bool) {
     int across, down;
     pixelsPerCell(mode, across, down);
     Rgb bg = p.cell(0, 0) ? p.cell(0, 0)->bg : t.background;
-    Image img(w * across, h * down, bg);
-    Canvas c(img);
-    c.text(0, 0, text, useColor ? color : t.accent, font, 1);
     int x = 0;
     if (align == Align::Center) x = (p.width() - w) / 2;
     else if (align == Align::Right) x = p.width() - w;
-    p.image(rect(x, 0, w, h), img, mode, Filter::Nearest);
+    // Only the cells that show are rendered: a long (or hostile) text is
+    // cut to the characters in view instead of becoming a huge picture.
+    const int vx0 = std::max(0, x), vx1 = std::min(p.width(), Rect::addClamped(x, w));
+    if (vx1 <= vx0 || h <= 0) return;
+    const int advance = font == Font::Font5x7 ? 6 : 4;
+    const long long skipPx = static_cast<long long>(vx0 - x) * across;  // pixels left of the view
+    const size_t first = static_cast<size_t>(std::max(0LL, skipPx / advance - 1));
+    const size_t count = static_cast<size_t>((static_cast<long long>(vx1 - vx0) * across) / advance + 3);
+    const std::string visibleText = first < text.size() ? text.substr(first, count) : std::string();
+    Image img((vx1 - vx0) * across, h * down, bg);
+    Canvas c(img);
+    c.text(static_cast<int>(static_cast<long long>(first) * advance - skipPx), 0, visibleText, useColor ? color : t.accent, font, 1);
+    p.image(rect(vx0, 0, vx1 - vx0, h), img, mode, Filter::Nearest);
 }
 
 void ImageView::draw(Painter& p, const Theme&, bool) {
@@ -751,7 +922,10 @@ void Button::draw(Painter& p, const Theme& t, bool focused) {
 bool Button::handle(const Event& e) {
     if (isActivate(e) || (e.type == EventType::Mouse && e.action == MouseAction::Release && e.button == MouseButton::Left &&
                           e.x >= 0 && e.y >= 0 && e.x < bounds.width && e.y < bounds.height)) {
-        if (onPress) onPress();
+        // A copy, and nothing of this Button touched after it: the callback
+        // may replace onPress or destroy the button (e.g. Form::clear()).
+        std::function<void()> press = onPress;
+        if (press) press();
         return true;
     }
     return isPress(e);  // the press itself is used (capture), action on release
@@ -777,6 +951,17 @@ bool Toggle::handle(const Event& e) {
 }
 
 RadioGroup::RadioGroup() : selected(0), vertical(false) {}
+
+Extent RadioGroup::preferredSize(int, int) const {
+    if (vertical) {
+        int w = 0;
+        for (size_t i = 0; i < options.size(); ++i) w = std::max(w, columns(options[i]) + 2);
+        return extent(w, static_cast<int>(options.size()));
+    }
+    int w = 0;
+    for (size_t i = 0; i < options.size(); ++i) w += columns(options[i]) + 2 + (i ? 1 : 0);
+    return extent(w, 1);
+}
 
 int RadioGroup::optionAt(int x, int y) const {
     if (vertical) return y >= 0 && y < static_cast<int>(options.size()) ? y : -1;
@@ -845,7 +1030,7 @@ Slider::Slider(const std::string& l, double mn, double mx, double v) : label(l),
 
 Rect Slider::track() const {
     int lw = label.empty() ? 0 : (labelWidth > 0 ? labelWidth : columns(label) + 1);
-    std::string v = format ? format(value) : fmt("%.2g", value);
+    std::string v = format ? format(value) : fmt("%g", value);
     int vw = 8;
     (void)v;
     return rect(lw, 0, std::max(1, bounds.width - lw - vw), 1);
@@ -867,7 +1052,7 @@ void Slider::draw(Painter& p, const Theme& t, bool focused) {
     int knob = tr.x + static_cast<int>(f * (tr.width - 1) + 0.5);
     for (int x = tr.x; x < tr.right(); ++x) p.put(x, 0, x < knob ? 0x2501 : 0x2500, x < knob ? t.accent : t.border);  // ━ ─
     p.put(knob, 0, 0x25C6, focused ? t.focus : t.accent, Bold);  // ◆
-    std::string v = format ? format(value) : fmt("%.2g", value);
+    std::string v = format ? format(value) : fmt("%g", value);
     p.text(rect(tr.right() + 1, 0, std::max(0, p.width() - tr.right() - 1), 1), v, t.text, Align::Right);
 }
 
@@ -960,6 +1145,10 @@ bool TextInput::handle(const Event& e) {
     }
     if (e.type != EventType::Key) return false;
     std::vector<std::uint32_t> cps = codePoints(text);
+    // `text` is public: the program may have changed it (in a callback,
+    // between two keys with no frame between): keep the cursor inside it.
+    cursor_ = std::min(cursor_, cps.size());
+    scroll_ = std::min(scroll_, cursor_);
     bool changed = false;
     if (e.isKey(terminal::KeyEnter)) {
         if (onSubmit) onSubmit(text);
@@ -994,6 +1183,9 @@ bool TextInput::handle(const Event& e) {
         changed = true;
     } else if (!e.ctrl && !e.alt && e.key >= 32 && e.key < terminal::KeyUp) {
         std::uint32_t cp = static_cast<std::uint32_t>(e.key);
+        // Never a control character (C1, DEL), bidi override or invalid code
+        // point in the text: it is the program's data, used beyond the screen.
+        if (!isSafeCodePoint(cp)) return true;
         if (accept && !accept(cp)) return true;
         if (maxLength && cps.size() >= maxLength) return true;
         cps.insert(cps.begin() + static_cast<long>(cursor_), cp);
@@ -1099,11 +1291,123 @@ bool ListBox::handle(const Event& e) {
 
 // ------------------------------------------------------------------- Table --
 
-Table::Table() : selected(-1), border(true), top_(0) {}
+Table::Column::Column(const std::string& t, int w, Align a) : title(t), width(w), align(a), sortable(true) {}
 
-void Table::addColumn(const std::string& t, int width, Align align) {
-    Column c = {t, width, align};
-    columns.push_back(c);
+Table::Table() : selected(-1), border(true), sortable(true), autoSort(true), sortColumn(-1), sortAscending(true), top_(0) {}
+
+void Table::addColumn(const std::string& t, int width, Align align) { columns.push_back(Column(t, width, align)); }
+
+Table& Table::setColumnWidth(int column, int width) {
+    if (column >= 0 && column < static_cast<int>(columns.size())) columns[static_cast<size_t>(column)].width = width;
+    return *this;
+}
+
+namespace {
+
+// Leading number of a cell (after spaces); false when it does not start with one.
+bool leadingNumber(const std::string& s, double& v) {
+    const char* begin = s.c_str();
+    char* end = 0;
+    v = std::strtod(begin, &end);
+    return end != begin && !std::isnan(v);
+}
+
+bool defaultCellLess(const std::string& a, const std::string& b) {
+    double va, vb;
+    const bool na = leadingNumber(a, va), nb = leadingNumber(b, vb);
+    if (na && nb && va != vb) return va < vb;
+    if (na != nb) return na;  // numbers first
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        int ca = std::tolower(static_cast<unsigned char>(a[i])), cb = std::tolower(static_cast<unsigned char>(b[i]));
+        if (ca != cb) return ca < cb;
+    }
+    return a.size() < b.size();
+}
+
+}  // namespace
+
+int Table::fitWidth(size_t c) const {
+    int w = ui::columns(this->columns[c].title) + 2;  // room for " ▲"
+    for (size_t r = 0; r < rows.size(); ++r)
+        if (c < rows[r].size()) w = std::max(w, ui::columns(rows[r][c]));
+    return w;
+}
+
+std::vector<Rect> Table::columnRects() const {
+    Rect a = rect(0, 0, bounds.width, bounds.height);
+    if (border) a = inset(a, 1);
+    if (border && a.width > 2) {  // a column of space inside the frame
+        a.x += 1;
+        a.width -= 2;
+    }
+    std::vector<Size> sizes;
+    for (size_t i = 0; i < columns.size(); ++i) {
+        const int w = columns[i].width;
+        sizes.push_back(w > 0 ? fixed(w) : (w < 0 ? fixed(fitWidth(i)) : flex()));
+    }
+    return splitColumns(rect(a.x, a.y, std::max(0, a.width), 1), sizes, 1);
+}
+
+int Table::columnAt(int x) const {
+    std::vector<Rect> cols = columnRects();
+    for (size_t i = 0; i < cols.size(); ++i)
+        if (x >= cols[i].x && x < cols[i].right()) return static_cast<int>(i);
+    return -1;
+}
+
+Extent Table::preferredSize(int, int) const {
+    int w = 0;
+    for (size_t i = 0; i < columns.size(); ++i) {
+        const int cw = columns[i].width;
+        w += (cw > 0 ? cw : (cw < 0 ? fitWidth(i) : ui::columns(columns[i].title) + 2)) + (i ? 1 : 0);
+    }
+    int h = 1 + static_cast<int>(rows.size());
+    if (border) {
+        w += 2;
+        h += 2;
+    }
+    return extent(w, h);
+}
+
+bool Table::rowLess(int column, const std::vector<std::string>& a, const std::vector<std::string>& b) const {
+    static const std::string none;
+    const size_t c = static_cast<size_t>(column);
+    const std::string& x = c < a.size() ? a[c] : none;
+    const std::string& y = c < b.size() ? b[c] : none;
+    const Column& col = columns[c];
+    if (!sortAscending) return col.less ? col.less(y, x) : defaultCellLess(y, x);
+    return col.less ? col.less(x, y) : defaultCellLess(x, y);
+}
+
+// Sorts `rows` by sortColumn (stable), keeping the selection on its row.
+void Table::applySort() {
+    if (!autoSort || sortColumn < 0 || sortColumn >= static_cast<int>(columns.size())) return;
+    bool sorted = true;
+    for (size_t i = 1; i < rows.size() && sorted; ++i)
+        if (rowLess(sortColumn, rows[i], rows[i - 1])) sorted = false;
+    if (sorted) return;
+    std::vector<size_t> order(rows.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    const Table* self = this;
+    const int col = sortColumn;
+    std::stable_sort(order.begin(), order.end(),
+                     [self, col](size_t a, size_t b) { return self->rowLess(col, self->rows[a], self->rows[b]); });
+    std::vector<std::vector<std::string> > next(rows.size());
+    int sel = -1;
+    for (size_t i = 0; i < order.size(); ++i) {
+        next[i].swap(rows[order[i]]);
+        if (static_cast<int>(order[i]) == selected) sel = static_cast<int>(i);
+    }
+    rows.swap(next);
+    if (selected >= 0) selected = sel;
+}
+
+void Table::sortBy(int column, bool ascending) {
+    if (column >= static_cast<int>(columns.size()) || column < -1) return;
+    sortColumn = column;
+    sortAscending = ascending;
+    applySort();
+    if (onSort) onSort(sortColumn, sortAscending);
 }
 
 void Table::draw(Painter& p, const Theme& t, bool focused) {
@@ -1113,11 +1417,19 @@ void Table::draw(Painter& p, const Theme& t, bool focused) {
         a = inset(a, 1);
     }
     if (a.empty() || columns.empty()) return;
-    // Column widths: fixed ones first, the rest shared.
-    std::vector<Size> sizes;
-    for (size_t i = 0; i < columns.size(); ++i) sizes.push_back(columns[i].width > 0 ? fixed(columns[i].width) : flex());
-    std::vector<Rect> cols = splitColumns(rect(a.x, a.y, a.width, 1), sizes, 1);
-    for (size_t i = 0; i < columns.size(); ++i) p.text(cols[i], columns[i].title, t.accent, columns[i].align, Bold | Underline);
+    applySort();
+    std::vector<Rect> cols = columnRects();
+    for (size_t i = 0; i < columns.size(); ++i) {
+        const bool sortedHere = static_cast<int>(i) == sortColumn;
+        Rect tr = cols[i];
+        if (sortedHere) tr.width = std::max(0, tr.width - 2);
+        p.text(tr, columns[i].title, t.accent, columns[i].align, Bold | Underline);
+        if (sortedHere && cols[i].width > 0) {
+            int x = cols[i].right() - 1;
+            if (columns[i].align == Align::Left) x = std::min(x, tr.x + ui::columns(columns[i].title) + 1);
+            p.put(x, tr.y, sortAscending ? 0x25B2 : 0x25BC, t.accent, Bold);  // ▲ ▼
+        }
+    }
     int h = a.height - 1, n = static_cast<int>(rows.size());
     if (selected >= 0) {
         if (selected < top_) top_ = selected;
@@ -1147,12 +1459,35 @@ bool Table::handle(const Event& e) {
             return true;
         }
         if (isPress(e)) {
+            if (e.y == headerY - 1) {
+                int c = columnAt(e.x);
+                if (sortable && c >= 0 && columns[static_cast<size_t>(c)].sortable)
+                    sortBy(c, c == sortColumn ? !sortAscending : true);
+                return true;
+            }
             int i = top_ + e.y - headerY;
             if (e.y >= headerY && i >= 0 && i < n) {
                 if (i == selected && onActivate) onActivate(i);
                 selected = i;
             }
         }
+        if (selected != old && onSelect) onSelect(selected);
+        return true;
+    }
+    if (sortable && (e.isChar('<') || e.isChar('>')) && !columns.empty()) {
+        const int nc = static_cast<int>(columns.size());
+        const int step = e.isChar('<') ? -1 : 1;
+        int c = sortColumn < 0 ? (step > 0 ? -1 : nc) : sortColumn;
+        for (int k = 0; k < nc; ++k) {
+            c = (c + step + nc) % nc;
+            if (columns[static_cast<size_t>(c)].sortable) break;
+        }
+        if (columns[static_cast<size_t>(c)].sortable) sortBy(c, true);
+        if (selected != old && onSelect) onSelect(selected);
+        return true;
+    }
+    if (sortable && e.isChar('/') && sortColumn >= 0) {
+        sortBy(sortColumn, !sortAscending);
         if (selected != old && onSelect) onSelect(selected);
         return true;
     }
@@ -1174,22 +1509,56 @@ bool Table::handle(const Event& e) {
 
 // -------------------------------------------------------------------- Tabs --
 
+// Columns of tab i: its name, padding on both sides, and " ×" when closable.
+int Tabs::tabWidth(size_t i, int pad) const { return columns(tabs[i]) + 2 * pad + (closable ? 2 : 0); }
+
 // Tabs pad each name with a space on both sides; when they would not fit the
 // width they drop the padding (compact).
 int Tabs::padding() const {
     int total = 0;
-    for (size_t i = 0; i < tabs.size(); ++i) total += columns(tabs[i]) + 3;
+    for (size_t i = 0; i < tabs.size(); ++i) total += tabWidth(i, 1) + 1;
     return total - 1 <= bounds.width ? 1 : 0;
+}
+
+Extent Tabs::preferredSize(int, int) const {
+    int total = 0;
+    for (size_t i = 0; i < tabs.size(); ++i) total += tabWidth(i, 1) + 1;
+    return extent(std::max(0, total - 1), 1);
 }
 
 int Tabs::tabAt(int x) const {
     int pos = 0, pad = padding();
     for (size_t i = 0; i < tabs.size(); ++i) {
-        int w = columns(tabs[i]) + 2 * pad;
+        int w = tabWidth(i, pad);
         if (x >= pos && x < pos + w) return static_cast<int>(i);
         pos += w + 1;
     }
     return -1;
+}
+
+int Tabs::closeAt(int x) const {
+    if (!closable) return -1;
+    int pos = 0, pad = padding();
+    for (size_t i = 0; i < tabs.size(); ++i) {
+        int w = tabWidth(i, pad);
+        if (x == pos + pad + columns(tabs[i]) + 1) return static_cast<int>(i);  // the ×
+        pos += w + 1;
+    }
+    return -1;
+}
+
+void Tabs::close(int index) {
+    const int n = static_cast<int>(tabs.size());
+    if (index < 0 || index >= n) return;
+    const int old = selected;
+    const bool closedSelected = index == selected;
+    if (removeOnClose) {
+        tabs.erase(tabs.begin() + index);
+        if (index < selected) --selected;
+        selected = std::max(0, std::min(selected, n - 2));
+    }
+    if (onClose) onClose(index);
+    if (removeOnClose && (selected != old || closedSelected) && !tabs.empty() && onChange) onChange(selected);
 }
 
 void Tabs::draw(Painter& p, const Theme& t, bool focused) {
@@ -1199,7 +1568,12 @@ void Tabs::draw(Painter& p, const Theme& t, bool focused) {
         bool sel = static_cast<int>(i) == selected;
         Rgb fg = sel ? t.accentText : t.text;
         Rgb bg = sel ? (focused ? t.focus : t.accent) : lerp(t.panel, t.text, 0.06);
-        x = p.text(x, 0, pad + tabs[i] + pad, fg, bg, sel ? Bold : Plain);
+        x = p.text(x, 0, pad + tabs[i], fg, bg, sel ? Bold : Plain);
+        if (closable) {
+            x = p.text(x, 0, " ", fg, bg);
+            x = p.text(x, 0, "\xC3\x97", sel ? fg : t.dim, bg);  // ×
+        }
+        x = p.text(x, 0, pad, fg, bg);
         x = p.text(x, 0, " ", t.border) ;
     }
     if (p.height() > 1) p.hline(0, 1, p.width(), t.border);
@@ -1208,12 +1582,20 @@ void Tabs::draw(Painter& p, const Theme& t, bool focused) {
 bool Tabs::handle(const Event& e) {
     int old = selected, n = static_cast<int>(tabs.size());
     if (isPress(e)) {
+        int c = closeAt(e.x);
+        if (c >= 0 && e.y == 0) {
+            close(c);
+            return true;
+        }
         int i = tabAt(e.x);
         if (i >= 0) selected = i;
     } else if (e.isKey(terminal::KeyLeft)) {
         selected = (selected + n - 1) % std::max(1, n);
     } else if (e.isKey(terminal::KeyRight)) {
         selected = (selected + 1) % std::max(1, n);
+    } else if (closable && (e.isKey(terminal::KeyDelete) || (e.ctrl && !e.alt && (e.key == 'w' || e.key == 'W')))) {
+        close(selected);
+        return true;
     } else {
         return e.type == EventType::Mouse;
     }
@@ -1266,6 +1648,8 @@ void Menu::draw(Painter& p, const Theme& t, bool) {
         const Item& it = items[i];
         if (it.separator) {
             p.hline(1, y, p.width() - 2, t.border);
+            p.put(0, y, 0x251C, t.focus);               // ├ joined to the frame
+            p.put(p.width() - 1, y, 0x2524, t.focus);   // ┤
             continue;
         }
         bool sel = static_cast<int>(i) == selected;
@@ -1286,17 +1670,21 @@ bool Menu::handle(const Event& e) {
                       !items[static_cast<size_t>(i)].disabled;
         if (onItem && (e.action == MouseAction::Move || e.action == MouseAction::Drag || e.action == MouseAction::Press)) selected = i;
         if (onItem && e.action == MouseAction::Release) {
+            // A copy: onPick may refill this menu (fillMenu replaces onPick)
+            // or destroy it; nothing of the menu is used after the call.
+            std::function<void(int)> pick = onPick;
             if (a) a->closePopup(*this);
-            if (onPick) onPick(i);
+            if (pick) pick(i);
         }
         return true;
     }
     if (e.isKey(terminal::KeyUp)) move(-1);
     else if (e.isKey(terminal::KeyDown)) move(1);
     else if (isActivate(e) && selected >= 0) {
-        int pick = selected;
+        const int index = selected;
+        std::function<void(int)> pick = onPick;
         if (a) a->closePopup(*this);
-        if (onPick) onPick(pick);
+        if (pick) pick(index);
     } else if (e.isKey(terminal::KeyEscape)) {
         if (a) a->closePopup(*this);
     } else {
@@ -1359,8 +1747,11 @@ bool Dialog::handle(const Event& e) {
         pick = -1;
     }
     if (pick != -2) {
+        // A copy: onClose may open another message (App::message reuses
+        // this dialog and replaces onClose) or destroy the dialog.
+        std::function<void(int)> close = onClose;
         if (a) a->closePopup(*this);
-        if (onClose) onClose(pick);
+        if (close) close(pick);
     }
     return true;
 }

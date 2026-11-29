@@ -38,6 +38,8 @@
 //  ------------
 //  Screen::draw() runs once per video frame on up to ~20,000 cells: keep the
 //  per-cell path free of allocations (strings are appended to, never built).
+//  Only printable ASCII from Options::ramp is ever written (never a control
+//  byte), and doubles are range-checked before any conversion to int.
 //  `make test` exercises all of this file.
 // ============================================================================
 #include "graphicx/graphicx.h"
@@ -277,6 +279,10 @@ Cell shadeCell(Rgb top, Rgb bottom, const Options& o) {
     int index = (brightness(mean) * (steps - 1) + 127) / 255;
     if (o.invert) index = steps - 1 - index;
     cell.glyph = ramp[static_cast<size_t>(index)];
+    // The ramp is written to the terminal byte by byte: only printable
+    // ASCII may go out (a control byte or half a UTF-8 sequence could start
+    // an escape sequence).
+    if (static_cast<unsigned char>(cell.glyph) < 0x20 || static_cast<unsigned char>(cell.glyph) > 0x7E) cell.glyph = '?';
     cell.fg = o.style == Style::AsciiColor ? colorKey(mean, o.colorMode) : 0;
     cell.bg = 0;
     return cell;
@@ -411,7 +417,7 @@ Rgb adjustBrightness(Rgb c, double brightness) {
     int v[3] = {c.r, c.g, c.b};
     for (int i = 0; i < 3; ++i) {
         double x = v[i] + shift + 0.5;
-        v[i] = x < 0 ? 0 : (x > 255 ? 255 : static_cast<int>(x));
+        v[i] = !(x > 0) ? 0 : (x > 255 ? 255 : static_cast<int>(x));  // NaN -> 0
     }
     return rgb(static_cast<std::uint8_t>(v[0]), static_cast<std::uint8_t>(v[1]), static_cast<std::uint8_t>(v[2]));
 }
@@ -437,12 +443,14 @@ void gridSize(int imageWidth, int imageHeight, const Options& options, int& colu
         c = imageWidth;
         r = (imageHeight + 1) / 2;
     } else if (r <= 0) {
-        r = static_cast<int>(std::floor(static_cast<double>(c) * imageHeight / (2.0 * imageWidth) + 0.5));
+        r = static_cast<int>(std::min(65536.0, std::floor(static_cast<double>(c) * imageHeight / (2.0 * imageWidth) + 0.5)));
     } else if (c <= 0) {
-        c = static_cast<int>(std::floor(static_cast<double>(r) * 2.0 * imageWidth / imageHeight + 0.5));
+        c = static_cast<int>(std::min(65536.0, std::floor(static_cast<double>(r) * 2.0 * imageWidth / imageHeight + 0.5)));
     }
-    columns = std::max(1, c);
-    rows = std::max(1, r);
+    // At most 65536 x 65536 cells (a hostile aspect ratio cannot ask for
+    // billions of cells, nor overflow the conversion above).
+    columns = std::max(1, std::min(c, 65536));
+    rows = std::max(1, std::min(r, 65536));
 }
 
 void fit(int imageWidth, int imageHeight, int maxColumns, int maxRows, int& columns, int& rows) {
@@ -494,11 +502,11 @@ int brightness(Rgb c) { return (299 * c.r + 587 * c.g + 114 * c.b) / 1000; }
 
 Rgb adjustContrast(Rgb c, double contrast) {
     double gain = 1.0 + contrast;
-    if (gain < 0) gain = 0;
+    if (!(gain > 0)) gain = 0;  // also NaN
     int v[3] = {c.r, c.g, c.b};
     for (int i = 0; i < 3; ++i) {
         double x = (v[i] - 128) * gain + 128.5;
-        v[i] = x < 0 ? 0 : (x > 255 ? 255 : static_cast<int>(x));
+        v[i] = !(x > 0) ? 0 : (x > 255 ? 255 : static_cast<int>(x));
     }
     return rgb(static_cast<std::uint8_t>(v[0]), static_cast<std::uint8_t>(v[1]), static_cast<std::uint8_t>(v[2]));
 }

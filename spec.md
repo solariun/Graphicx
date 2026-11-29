@@ -1,0 +1,269 @@
+# Graphicx — Specification (SDD), v1.0.0
+
+**What it is.** Graphicx is a C++11 library with no dependencies that draws pictures, animations, video and
+complete user interfaces in a text terminal (Linux, macOS; any terminal with ANSI colours, truecolor or xterm-256).
+It has layers that build on each other — pictures, drawing, cells, widgets, composition, tools — and every layer is
+usable alone (§0.1). It is designed for every level of experience: one-line defaults that look good for beginners,
+and full control (custom widgets, own main loop, offscreen testing) for experts (D5).
+
+**Status (2026-11-29).** Pictures, drawing, cells and the first widget set were committed on 2026-11-24/25
+(`ed3f135` … `f7e3cbb`). v1.0.0 adds the application core (layouts, actions, toolbar, dialogs, notices, timers,
+TestScreen), the views (text log, strip, raster picture, scroll view, level meters), rich text, the controls (drop-
+down, spin box, check list, tree, key–value list, form; sortable tables, closable tabs), charts (heatmap, gauge),
+exports (screenshots, chart images, image composer), the `tui.h` umbrella header, the documentation set and the
+examples, and two security reviews of the whole library (D13, R12; the second, independent one: E7). **Verified:** 638 self-test checks in 7 programs
+pass (§10), also under AddressSanitizer and UndefinedBehaviorSanitizer; every source compiles under D3; TUIRadio (the
+largest program built on it) runs entirely on it. **Not verified:** a Linux build of this version (P1).
+
+This file is normative: a change of behaviour, API, file layout or tests is written here first. Where this file and
+the code disagree, the disagreement is a defect to be resolved here first.
+
+**Repository:** github.com/solariun/Graphicx. **Author:** Gustavo Campos. **License:** MIT (D2).
+
+### Changelog
+
+| Date | Change |
+|---|---|
+| 2026-11-29 | **Final independent security review** (E7): `TextInput` cursor clamped in `handle()` (a heap over-read/write after `text` was shortened by the program); `TreeView` expander click selects and runs `onSelect` first, then checks the node still exists before expanding (a use-after-free when the callback rebuilt the tree); stb_image allocations go through a per-thread budget (`pixels × 24 + 8 MB`), so a zlib bomb inside a small PNG (1,076 MB) is refused at 8.8 MB; `savePng` writes atomically (`mkstemp` + full write + `fchmod 0644` + `rename`: never a partial file, never through a link); rich-text tags looked for within 26 bytes (no quadratic scan on `[[[[…`); `TextView` trimming keeps a literal `[[`; `Painter::bar`/`columnBar` clip in double arithmetic (no int overflow on huge values); U+25FD/U+25FE/U+00AD no longer assumed narrow; `test_security` 110 checks (`testFinalReview`). |
+| 2026-11-29 | **Security review** (D13, R12): `ui.h` gains `safeCodePoint`, `isSafeCodePoint`, `sanitize` — C0, DEL and C1 controls are stored and shown as a space, bidi overrides/isolates, surrogates and invalid code points as U+FFFD, when a code point enters a Cell and again when bytes leave (`Display`, `renderLines`); strict UTF-8 decoding (overlong forms, surrogates, cut sequences → U+FFFD); an explicit cursor move after characters of uncertain width; `terminal.cpp`: iterative parser, saturating parameters, mouse coordinates clamped, `makeRaw` (IXON/ICRNL/IEXTEN off, ISIG kept — Ctrl+S/Ctrl+Q reach programs); `image_io.h`: `ImageFormat`, `ImageLimits` (default 16384² / 64 M pixels), `untrustedImageLimits()` (JPEG/PNG, 4096², 4 M pixels), header checked before decoding, `detectImageFormat`; lifetimes: `App::~App` detaches its widgets, `App::attached`, callbacks run on copies, deferred `Form::clear`, timers re-checked before running; iterative `TreeNode`; linear-time `wrap`/`wrapRich`, at most 32 open markup tags; `RasterView::maxPixels`; bounded `StripView`, `Painter::image`, `BigText`, screenshots; saturating `Rect::right/bottom`, 64-bit `intersect`/`inset`, NaN-safe conversions in Canvas, layouts, plots, exports; `TextInput` refuses control and bidi characters; thread-safe PNG CRC table; `tests/test_security.cpp` (103 checks). |
+| 2026-11-29 | **Fixes from writing the documentation and examples**: timers set before `setTimeSource` keep their time left; a second `setLayout` removes the old tree's widgets; a disabled action no longer hides a later one on the same key; `StatusBar::showTooltips` (the focused widget's `tooltip`, which had never been shown); `Slider` default format `%g` (100, not 1e+02); constructors for `Plot::Series` / `Marker` / `BandArea` (the brace forms still work); `Waterfall` keeps rows added before it has a size; `ScrollView` adopts its content; empty `Heatmap` column labels take no room; `Session::enableMouse(on, motion)` and `App::mouseMotion` (hover); `CheckList` keys start on the first item; menu separators joined to the frame; bordered `Table` cells kept off the frame; no empty last row in `TextView`; `Layout::apply` allocation-free; `ui::renderLines`; `tui.h`; `canvas.h` comments corrected. 11 regression checks in `test_core`. |
+| 2026-11-29 | **v1.0.0, the complete toolkit.** New headers `layout.h`, `actions.h`, `dialogs.h`, `testing.h`, `views.h`, `richtext.h`, `controls.h`, `form.h`, `charts.h`, `export.h`, `tui.h`; `Widget::preferredSize` and `focusOnClick`; `App` gains `run()` without a Session, `setLayout`, `setScreenSize`/`screen`, `now`/`setTimeSource`, `every`/`after`/`cancelTimer`, `notify` (StatusBar or toast), `actions`/`trigger`, `message`/`ask`/`confirm`, `eventFilter`, `adopt`, `widgets()`; popups give the focus back to where it was; `Size` gains `fit()` and `atLeast`/`atMost`; `Extent`; `Rect ==`; chainable `setXxx` setters on the basic widgets; `Plot` smooth automatic range (`symmetric`, `rangeFall`, `minSpan`); `Panel::onTitleClick`; `Waterfall::keepRows`/`rows()`/`history()`; `Table` sorting and column widths; `Tabs` closable; tests `test_core`, `test_views`, `test_controls`, `test_export`; `docs/` (GUIDE, GRAPHICS, COOKBOOK, ADVANCED, REFERENCE), `CONTRIBUTING.md`, this file; examples `ui-*`, `gfx-*`. Defects found and fixed: `autoFocus` gave the keyboard to a toolbar (clicks then stole the arrow keys); closing a popup by clicking outside put the focus on the first widget; `Ctrl+s` shown instead of `Ctrl+S`. |
+| 2026-11-25 | Tabs drop their padding when they would not fit (`f7e3cbb`). PNG writer with its own deflate (`b03690b`). |
+| 2026-11-25 | Drawing canvas, interface toolkit and full terminal input (`c06f4d5`): `canvas.h`, `color.h`, `ui.h`, `widgets.h` (App and ~25 widgets), mouse and events in `terminal.h`. |
+| 2026-11-24 | Pictures, animation and video (`ed3f135`); exact 256-colour lookup; contrast and brightness; MIT license. |
+
+### How to read this document
+
+§0 decisions, §1 files and build, §2 requirements (**R**), §3 architecture, §4–§9 each layer as built, §10 evidence
+(**E**), §11 open problems (**P**), §12 plan, §13 glossary. "As built" means read from the code on 2026-11-29.
+
+## 0. Decisions
+
+### 0.1 The layers
+
+```
+ pictures      graphicx.h image_io.h png.h        Image, render(), Screen, load / save
+ drawing       canvas.h color.h                   Canvas, fonts, colormaps, themes
+ cells         ui.h                               Surface, Painter, DotCanvas, Display, Size, Extent
+ widgets       widgets.h views.h controls.h       App + ~40 widgets
+               charts.h richtext.h
+ composition   layout.h actions.h dialogs.h form.h
+ tools         testing.h export.h
+ umbrella      tui.h (everything for interfaces)
+```
+
+A layer uses only the layers above it.
+
+### 0.2 Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **No dependencies.** The C++ standard library and POSIX only; stb_image (public domain/MIT) in `third_party/` for loading pictures; PNG writing with our own deflate. | Copy-in friendly; static builds (TUIRadio's D6). |
+| D2 | **MIT.** | Usable by any project, including GPL ones (TUIRadio). |
+| D3 | **Strict C++11**: `-std=c++11 -pedantic-errors -Werror=c++14-extensions -Werror=c++17-extensions -Wall -Wextra`, no warning. | The owner's rule for all projects. |
+| D4 | **Only changed cells are sent** (`Display` diffs the `Surface`; colours re-sent only when they change). | Works over SSH; 60 fps video. |
+| D5 | **Two levels in every API.** Constructors taking what most people set; public fields; chainable `setXxx` setters returning `*this` (never a method named like a field); `std::function` callbacks `onXxx`; virtual hooks for custom widgets; `tui.h` so a beginner needs one include. | "Simple calls for a junior to make something beautiful, ways for a senior to really go beyond" (Gustavo, 2026-11-29). |
+| D6 | **Everything themed.** Widgets draw with the `Theme` passed to `draw()`; fixed colours only when the program asks (`useColor`). | Every theme works everywhere. |
+| D7 | **Keyboard and mouse for everything**; actions (`actions.h`) give every key a menu item or button and generate the help. | Gustavo: "all keys must have at least a mouse button of clickable object". |
+| D8 | **Layouts are trees applied every frame** (`App::setLayout`): hidden widgets collapse, sizes follow the window, toolbars wrap; widgets on branches not shown get empty bounds (not drawn, not clickable). | No rectangle arithmetic in programs; correct after every change. |
+| D9 | **Widgets stay flat in the App**; containers that own children (Form, ScrollView) draw them through sub-Painters and forward events, giving them the App with `App::adopt`. | Simple routing; containers stay possible. |
+| D10 | **Backward compatible.** Additions only; old programs (`onLayout`, `bounds`, `bindKey`) keep working. | TBoyEmu and TUIRadio build on earlier versions. |
+| D11 | **Testable offscreen.** `TestScreen` fixes the size and the clock, sends input, reads the cells back. | Interfaces get unit tests without a terminal or waiting. |
+| D13 | **Untrusted input is the normal case.** Text drawn by any widget may come from outside (files, networks, radio): no control character, bidi override or invalid UTF-8 can reach the terminal from any widget, enforced at the lowest layer (storing into a Cell, and again on output) so no widget can forget it. Pictures from outside are loaded with `untrustedImageLimits()`. Terminal input is parsed without recursion and with bounds. Programs remain responsible for markup (`escapeRich` or `setMarkup(false)`), for files they write, and for locking (widgets are single-threaded). | TUIRadio shows text and pictures received over the air; a sender must not be able to drive the terminal (escape injection), spoof text direction, or exhaust memory. |
+| D12 | **Pictures out**: screenshots rasterise the cells (8×16 px default, built-in 5×7 font); charts export at full resolution from their data; `ImageComposer` stacks sections into reports. | Programs save "what you see" and reports without drawing code. |
+
+## 1. Files and build
+
+| Path | Contents |
+|---|---|
+| `include/graphicx/graphicx.h`, `src/graphicx.cpp` | `Image`, `Rgb`, `Options`, `render`, `Screen`, palettes |
+| `include/graphicx/image_io.h`, `src/image_io.cpp` | `loadImage`, `loadImageFromMemory` (stb_image) |
+| `include/graphicx/png.h`, `src/png.cpp` | `savePng`, PNG bytes |
+| `include/graphicx/terminal.h`, `src/terminal.cpp` | `Session`, `size`, `Event`, `parseEvent`, `keyName` |
+| `include/graphicx/color.h`, `src/color.cpp` | colours, colormaps, `Theme`, `theme(name)` |
+| `include/graphicx/canvas.h`, `src/canvas.cpp`, `src/font_data.h` | `Rect`, `Canvas`, fonts |
+| `include/graphicx/ui.h`, `src/ui.cpp` | `Cell`, `Surface`, `Painter`, `DotCanvas`, `Display`, `Size`, `Extent`, `splitRows/Columns` |
+| `include/graphicx/widgets.h`, `src/widgets.cpp` | `Widget`, `App`, the basic widgets |
+| `include/graphicx/layout.h`, `src/layout.cpp` | `Layout`, `column/row/stack/overlay/grid/framed/responsive/spacer` |
+| `include/graphicx/actions.h`, `src/actions.cpp` | `Action`, `ActionRef`, `Actions`, `fillMenu`, `Toolbar` |
+| `include/graphicx/dialogs.h`, `src/dialogs.cpp` | `InputDialog`; App services (run, layout, time, timers, notices, dialogs) |
+| `include/graphicx/views.h`, `src/views.cpp` | `TextView`, `StripView`, `RasterView`, `ScrollView`, `LevelMeter` |
+| `include/graphicx/richtext.h`, `src/richtext.cpp` | markup, `RichLabel` |
+| `include/graphicx/controls.h`, `src/controls.cpp` | `PopupList`, `Dropdown`, `SpinBox`, `CheckList`, `TreeNode`, `TreeView`, `KeyValue` |
+| `include/graphicx/form.h`, `src/form.cpp` | `Form` |
+| `include/graphicx/charts.h`, `src/charts.cpp` | `Heatmap`, `Gauge` |
+| `include/graphicx/export.h`, `src/export.cpp` | `screenshot`, `renderImage`, `ImageComposer` |
+| `include/graphicx/testing.h`, `src/testing.cpp` | `TestScreen` |
+| `include/graphicx/tui.h` | the umbrella include |
+| `tools/` | `gfx-convert`, `gfx-play` |
+| `examples/` | `ui-*` (interfaces), `gfx-*` (pictures), `hello`, `show-image`, `animation`, `canvas`, `dashboard` |
+| `tests/` | `test_graphicx`, `test_ui`, `test_core`, `test_views`, `test_controls`, `test_export`, `test_security` |
+| `docs/` | `GUIDE.md`, `GRAPHICS.md`, `COOKBOOK.md`, `ADVANCED.md`, `REFERENCE.md` |
+| `README.md`, `CONTRIBUTING.md`, `spec.md`, `LICENSE`, `third_party/stb_image.h` | |
+
+**Make targets:** `make` (library `build/libgraphicx.a`, tools, examples), `make lib`, `make examples` (every
+`examples/*.cpp` → `bin/example-<name>`), `make test` (every test program), `make clean`.
+
+## 2. Requirements
+
+**R1 Build.** R1.1 C++11 strict (D3). R1.2 No dependencies (D1). R1.3 POSIX terminals (macOS, Linux).
+
+**R2 Pictures.** R2.1 Any `Image` rendered as half blocks, coloured ASCII or plain ASCII, truecolor or 256 colours.
+R2.2 `Screen` sends only changed cells (D4). R2.3 Load JPG/PNG/BMP/GIF; save PNG.
+
+**R3 Drawing.** Lines (anti-aliased, thick, dashed), rectangles, rounded rectangles, circles, ellipses, arcs, pies,
+polygons, gradients, images, two bitmap fonts, colormaps, themes.
+
+**R4 Cells.** Surface, clipped Painter with local coordinates, boxes in 8 border styles, pictures in half blocks /
+quadrants / braille / ASCII, braille dot plotting, a diff renderer with a cursor.
+
+**R5 App.** Focus (Tab, Shift+Tab, click; `focusOnClick`), mouse routing (press, drag capture, release, wheel),
+popups (modal or not; focus restored on close), key bindings and actions, an event filter, a frame loop
+(`run`, or `dispatch` + `frame`), timers, notices, a fixed size and time source for tests.
+
+**R6 Layout.** Trees of columns, rows, stacks, overlays, grids, framed panels and responsive choices; sizes
+fixed / percent / flex / fit with limits; gaps and padding; collapse of hidden parts; applied every frame (D8).
+
+**R7 Actions.** Named commands with keys (Ctrl, Alt, Shift), labels (fixed or computed), checked / enabled states,
+groups and help lines; menus filled from them; a wrapping toolbar; generated help (D7).
+
+**R8 Widgets.** The set in §6–§8, each themed, keyboard- and mouse-complete, with a preferred size.
+
+**R9 Dialogs.** message, ask (with validation), confirm; notices in the status bar or as a toast.
+
+**R10 Tools.** Offscreen testing (D11); screenshots and chart exports (D12).
+
+**R12 Security.** R12.1 No byte sequence from any widget's text reaches the terminal as a control, escape or bidi
+code. R12.2 Invalid UTF-8 never decodes to a control. R12.3 Hostile terminal input cannot crash, recurse deeply or
+overflow. R12.4 Image loading refuses declared sizes over its limits before decoding. R12.5 No undefined behaviour
+from NaN/Inf/huge values in drawing, layout, plots or exports. R12.6 Widget lifetimes: removing or destroying
+widgets, and callbacks that replace themselves, are memory-safe as documented. R12.7 Decoding a picture never
+allocates more than a budget set by its declared size (`pixels × 24 + 8 MB`), whatever its compressed data says.
+R12.8 `savePng` never leaves a partial file and never writes through a symbolic link.
+
+**R11 Documentation.** Every public member commented in its header; GUIDE, GRAPHICS, COOKBOOK, ADVANCED, REFERENCE;
+examples for every widget and drawing feature; CONTRIBUTING.
+
+## 3. Architecture
+
+**Frame loop.** `App::run()` (or the program) repeats: read events (`Session::readEvent`) → `dispatch()` →
+`frame()`. `frame()` runs due timers, applies `onLayout` (on resize) and the layout tree (every frame), clears the
+`Surface`, draws `onDrawBackground`, every visible widget with bounds (in the order added; a sub-Painter clipped to
+its bounds; `focused` = it has the keys and no popup is open), each popup (darkening the screen if modal, a shadow),
+the toast (if no StatusBar showed the notice), `onDrawOverlay`, then `Display::render` appends only the changes.
+
+**Event routing.** `eventFilter` first. Resize: relayout. Mouse: a drag or release goes to the widget that got the
+press (capture); with a popup open, clicks inside go to it and a press outside closes a non-modal one; else the
+topmost visible widget under the pointer; a press focuses it if `focusable() && focusOnClick()`; coordinates are made
+local; unused events go to `onUnhandled`. Keys: the top popup or the focused widget, then Tab/Shift+Tab focus
+movement (no popup), Esc closes a non-modal popup, then `bindKey` bindings, then actions (no popup), then
+`onUnhandled`.
+
+**Ownership.** The App does not own widgets (except its own dialogs and the toolbar's menus); programs keep them
+alive longer than the App uses them. `Layout` is a shared handle.
+
+## 4. Pictures and drawing (as built)
+
+Unchanged in v1.0.0; see README §API and `docs/GRAPHICS.md`. `Rect` gained `==`/`!=`.
+
+## 5. Cells (as built)
+
+`Size` (ui.h) is `{kind Fixed|Percent|Flex|Fit, value, min, max}`; `fit()` is treated as `flex(1)` by
+`splitRows/Columns` and resolved from `preferredSize` by layouts. `Extent {width, height}`.
+
+## 6. App and the basic widgets (as built)
+
+As R5. Time: `now()` is `CLOCK_MONOTONIC` unless `setTimeSource` replaces it. Timers due at `now()` run at the start
+of the next `frame()` (periodic ones are rescheduled from their due time; an action may add or cancel timers).
+Notices last `seconds` (default 4); a `StatusBar` with `showNotices` (default true) draws the active notice first,
+coloured by its `Tone`, and marks it shown; otherwise a rounded toast is drawn bottom right. Dialog helpers keep one
+dialog of each kind inside the App and reuse it (`ask`: centred, 64 columns, 6 rows; `confirm`: the safe answer
+selected). Basic widgets gained `preferredSize` (Label: text or wrapped lines; Button: label + 4 or + 2; Toggle: +4;
+Led; Meter 1 or 2 rows; RadioGroup; BigText measured; Slider/TextInput/ProgressBar/Sparkline 1 row; Separator),
+chainable setters, `Plot` smooth range (grows at once, shrinks by `rangeFall` per frame; `symmetric` ±max×1.15;
+`minSpan`), `Panel::onTitleClick`, `Waterfall` raw rows (`keepRows`, newest first), `Table` sorting (numbers by
+value, text ignoring case; ▲/▼; `<` `>` `/` keys; `autoSort`, `onSort`, `-1` width = fit) and `Tabs` closing (×,
+Delete, Ctrl+W).
+
+## 7. Composition (as built)
+
+**Layout** (`layout.cpp`): `apply(r)` clears the bounds of every widget in the subtree, then places the shown
+branch. Column/Row: collapsed children (hidden widget; `showIf` false; all children collapsed) get nothing and no gap;
+fixed/percent/fit are clamped by their limits, then cut from the end if they overflow; flex children share the rest
+by weight, limited children giving the excess to the others (up to 4 rounds), minimums applied last (may overflow:
+clipped to the container). Stack shows `page()` (clamped). Responsive picks the first `when(minWidth)` that fits, else
+`otherwise`. Grid: equal cells, row by row. Framed: the panel gets the rectangle, the content `inset(r, 1)`.
+`preferredSize` sums along the axis (fixed sizes count as given) and takes the maximum across.
+
+**Actions** (`actions.cpp`): a chord with `shift = false` matches printable keys whatever Shift says and special keys
+(≥ KeyUp, Tab, Enter) only without Shift; disabled actions ignore their keys. `shortcut()` shows `keyText` or the first
+chord (arrows as ← → ↑ ↓, Ctrl/Alt letters upper-case). `fillMenu` rebuilds items (label, shortcut, ✓, disabled) and
+runs the action on pick. `Toolbar` items: action buttons (✓ actions highlighted), plain buttons, menus (filled each
+time they open, placed under the item); wraps when `wrap`; `preferredSize` = rows at the width; does not take the
+focus on click (D7).
+
+**Dialogs** (`dialogs.cpp`): `InputDialog` (label, input, hint or error line, clickable OK / Cancel; validation keeps
+it open). **Form** (`form.cpp`): fields bound by pointer, written on every edit, read back by `refresh()` (every frame
+with `autoRefresh`, except the field being edited); labels auto width; Tab / arrows move between fields; scrolls when
+taller than its area.
+
+## 8. Views, rich text, controls, charts (as built)
+
+See the headers (fully commented) and `docs/REFERENCE.md`. Highlights: `TextView` follows its tail until scrolled
+up (End or reaching the bottom resumes), trims by bytes or lines at line or UTF-8 boundaries; `RasterView` shows the
+whole picture to scale when its height is known, else the newest rows across the width; rich-text markup leaves
+unknown tags as text (so ordinary logs are safe); `Dropdown`'s list opens below (or above) and returns the focus.
+
+## 9. Tools (as built)
+
+**TestScreen**: fixes the App's size and clock (t = 1000 s, moved by `advance`), sends keys, typing, clicks, drags,
+wheel, draws after each, reads rows/text/cells. **Exports**: `screenshot` rasterises cells (text in the 5×7 font
+stretched to the cell, Latin-1 accents stripped, unknown code points as a hollow box; half blocks, quadrants,
+braille, box drawing, shades); `renderImage(Plot)` draws series, fill, bands, markers, grid and axes at pixel
+resolution (without `rangeFall` smoothing); `renderImage(Waterfall)` uses the raw rows (or the history);
+`ImageComposer` stacks caption, text, plot, waterfall, image, gap and custom sections and saves PNG.
+
+## 10. Validation evidence
+
+All on 2026-11-29, macOS (Apple clang), unless stated.
+
+| # | What | Result |
+|---|---|---|
+| E1 | `make test` | test_graphicx 62, test_ui 140, test_core 52, test_views 83, test_controls 103, test_export 88, test_security 110: **638 checks, 0 failures**; the same with `-fsanitize=address,undefined`: no reports |
+| E2 | Strict C++11 (D3) on every file of `src/`, `tests/`, `examples/`, `tools/` and `tui.h` | no error, no warning |
+| E3 | TUIRadio on Graphicx v1.0.0 | its interface has no drawing code (`make check-no-render`), 24 interface checks through `TestScreen` at 160/100/80 columns, its 1,109 other checks pass; the snapshot PNG from `ImageComposer` viewed |
+| E4 | Exports | screenshots of a full app, a composer report, gauges and every glyph class viewed (`tests/test_export.cpp` writes them with `GFX_EXPORT_SAMPLES=dir`) |
+| E6 | Security review (R12) | hostile text (OSC/CSI, C1, overlong ESC, bidi, DEL/CR/BS, surrogates, invalid UTF-8) through every widget, toast, menu and dialog: output bytes contain only the library's own escape sequences; parser fed 200 k random inputs, rich text 3 k, 20 k mutated PNGs under ASan+UBSan: clean; a crafted 16384² PNG header refused before decoding; deep trees, quadratic wrapping, layout/canvas extremes, lifetime scenarios: covered by `test_security` |
+| E7 | Final independent review | a second reviewer, not told the first one's findings, read every source: 7 defects (TextInput cursor, TreeView lifetime, zlib bomb in stb_image, partial PNG writes, `[[[…` scans, `[[` trimming, bar overflow), each fixed with a regression check in `testFinalReview`; ASan+UBSan clean |
+| E5 | Examples | every `examples/*.cpp` built and run (interactive ones in a pseudo-terminal) |
+
+## 11. Open problems
+
+| # | Problem | Next step |
+|---|---|---|
+| P1 | No Linux build of v1.0.0 has been run (only macOS clang). | Build and `make test` on Linux (GCC, glibc and musl). |
+| P2 | Double-width characters (CJK, many emoji) count as one column everywhere. | A width table in `columns()`, `Painter::text` and the screenshot. |
+| P3 | Screenshots ignore italic and blink; Latin-1 accents are stripped. | Accented glyphs in the font. |
+| P4 | `TextView` scrolled up can shift when old text is trimmed. | Keep the anchor line. |
+| P5 | `SpinBox` arrows have no press-and-hold repeat. | A timer while pressed. |
+| P6 | Clicks on a `Heatmap` cell report the upper of its two data rows (the mouse reports whole cells). | Use the mouse's pixel reporting where terminals have it. |
+| P8 | stb_image's decoders are not hardened beyond the size limits; malformed data after a valid header is stb's to handle. | Keep stb_image current; untrusted pictures use `untrustedImageLimits()` (JPEG/PNG only). |
+| P9 | A widget destroyed from inside its own callback is only safe for the cases in widgets.h (Button, Menu, Dialog, actions, Form, Toolbar); ListBox/Table/TreeView callbacks still touch the widget after calling back. | Defer with `app.after(0, ...)` (documented); make those callbacks copy-then-return. |
+| P10 | `TextInput` cannot take characters from U+03E8 up (they collide with the special key numbers). | Move special keys above U+10FFFF. |
+| P11 | A `Layout` that contains itself recurses forever; `RasterView` copies the picture every frame. | A visit guard; cache the scaled picture. |
+| P7 | Widgets are not thread-safe; programs feeding data from other threads must lock. | Document (done); an optional post-to-UI-thread helper. |
+
+## 12. Plan
+
+| Version | Content |
+|---|---|
+| 1.1 | Linux CI build; double-width characters; a post-to-UI-thread helper; press-and-hold repeat |
+| 1.2 | Text editing area (multi-line), date/time pickers, a command palette built on actions |
+
+## 13. Glossary
+
+**Cell**: one character position. **Surface**: what the screen should show. **Painter**: draws on part of a
+Surface, clipped, in local coordinates. **Display**: sends the changes to the terminal. **Pixel mode**: how pixels
+map to characters (half blocks 1×2, quadrants 2×2, braille 2×4). **Action**: a named command with keys, shown in menus
+and toolbars. **Layout tree**: the description of where widgets go. **Collapse**: a hidden part taking no space.
+**Toast**: a notice drawn in a small box when there is no status bar.

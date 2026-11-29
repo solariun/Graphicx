@@ -20,6 +20,9 @@
 //  ------------
 //  Every write goes through pixel(), span() or the clip check, so new
 //  primitives get clipping for free if they use those.
+//  Coordinates may come from data (plots of received signals): loops must
+//  be bounded by the clip, never by the coordinates, and a double must be
+//  checked (finite, in range) before it is converted to int.
 // ============================================================================
 #include "graphicx/canvas.h"
 
@@ -52,6 +55,49 @@ bool angleIn(double a, double start, double end) {
     return start <= end ? (a >= start && a <= end) : (a >= start || a <= end);
 }
 
+// A double pixel coordinate as int, limited to +-2^30 (no undefined
+// conversion for NaN or huge values; NaN gives `nanValue`).
+int toPixel(double v, int nanValue = 0) {
+    if (v != v) return nanValue;
+    if (v > 1073741824.0) return 1073741824;
+    if (v < -1073741824.0) return -1073741824;
+    return static_cast<int>(v);
+}
+
+bool finite(double v) { return v == v && v - v == 0; }
+
+// Liang-Barsky: cuts the segment to the box [x0, x1] x [y0, y1]; false
+// when nothing of it is inside.
+bool clipSegment(double& ax, double& ay, double& bx, double& by, double x0, double y0, double x1, double y1) {
+    double t0 = 0, t1 = 1;
+    const double dx = bx - ax, dy = by - ay;
+    const double p[4] = {-dx, dx, -dy, dy}, q[4] = {ax - x0, x1 - ax, ay - y0, y1 - ay};
+    for (int i = 0; i < 4; ++i) {
+        if (p[i] == 0) {
+            if (q[i] < 0) return false;
+            continue;
+        }
+        const double r = q[i] / p[i];
+        if (p[i] < 0) t0 = std::max(t0, r);
+        else t1 = std::min(t1, r);
+        if (t0 > t1) return false;
+    }
+    const double nax = ax + t0 * dx, nay = ay + t0 * dy;
+    bx = ax + t1 * dx;
+    by = ay + t1 * dy;
+    ax = nax;
+    ay = nay;
+    return true;
+}
+
+// True when a line between these points is short and near enough for the
+// integer algorithms (no overflow, bounded loops).
+bool smallLine(int x0, int y0, int x1, int y1) {
+    const int kLimit = 1 << 20;
+    return std::abs(static_cast<long long>(x0)) < kLimit && std::abs(static_cast<long long>(y0)) < kLimit &&
+           std::abs(static_cast<long long>(x1)) < kLimit && std::abs(static_cast<long long>(y1)) < kLimit;
+}
+
 int glyphIndex5x7(char ch) {
     unsigned char c = static_cast<unsigned char>(ch);
     return (c >= 0x20 && c <= 0x7E) ? c - 0x20 : '?' - 0x20;
@@ -71,18 +117,29 @@ int glyphIndex3x5(char ch) {
 Rect intersect(const Rect& a, const Rect& b) {
     int x0 = std::max(a.x, b.x), y0 = std::max(a.y, b.y);
     int x1 = std::min(a.right(), b.right()), y1 = std::min(a.bottom(), b.bottom());
-    return rect(x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0));
+    // 64-bit differences: no overflow whatever the input.
+    const long long w = static_cast<long long>(x1) - x0, h = static_cast<long long>(y1) - y0;
+    return rect(x0, y0, w > 0 ? static_cast<int>(std::min(w, 2147483647LL)) : 0, h > 0 ? static_cast<int>(std::min(h, 2147483647LL)) : 0);
 }
 
-Rect inset(const Rect& r, int by) { return rect(r.x + by, r.y + by, std::max(0, r.width - 2 * by), std::max(0, r.height - 2 * by)); }
+Rect inset(const Rect& r, int by) {
+    const long long w = static_cast<long long>(r.width) - 2LL * by, h = static_cast<long long>(r.height) - 2LL * by;
+    return rect(Rect::addClamped(r.x, by), Rect::addClamped(r.y, by), w > 0 ? static_cast<int>(std::min(w, 2147483647LL)) : 0,
+                h > 0 ? static_cast<int>(std::min(h, 2147483647LL)) : 0);
+}
+
+namespace {
+int fontScale(int scale) { return std::max(1, std::min(scale, 4096)); }
+}  // namespace
 
 int textWidth(const std::string& text, Font font, int scale) {
     if (text.empty()) return 0;
-    int advance = font == Font::Font5x7 ? 6 : 4;
-    return (static_cast<int>(text.size()) * advance - 1) * std::max(1, scale);
+    const long long advance = font == Font::Font5x7 ? 6 : 4;
+    const long long w = (static_cast<long long>(text.size()) * advance - 1) * fontScale(scale);
+    return static_cast<int>(std::min(w, 2147483647LL));
 }
 
-int textHeight(Font font, int scale) { return (font == Font::Font5x7 ? 7 : 5) * std::max(1, scale); }
+int textHeight(Font font, int scale) { return (font == Font::Font5x7 ? 7 : 5) * fontScale(scale); }
 
 // -------------------------------------------------------------------- core --
 
@@ -91,6 +148,8 @@ Canvas::Canvas(Image& image) : image_(image) { resetClip(); }
 void Canvas::setClip(const Rect& clip) { clip_ = intersect(clip, gfx::rect(0, 0, image_.width(), image_.height())); }
 
 void Canvas::resetClip() { clip_ = gfx::rect(0, 0, image_.width(), image_.height()); }
+
+Rect Canvas::drawable() const { return intersect(clip_, gfx::rect(0, 0, image_.width(), image_.height())); }
 
 void Canvas::clear(Rgb color) { fillRect(clip_, color); }
 
@@ -109,10 +168,11 @@ Rgb Canvas::get(int x, int y) const {
 }
 
 void Canvas::span(int x0, int x1, int y, Rgb color) {
-    if (y < clip_.y || y >= clip_.bottom()) return;
+    const Rect d = drawable();
+    if (y < d.y || y >= d.bottom()) return;
     if (x0 > x1) std::swap(x0, x1);
-    x0 = std::max(x0, clip_.x);
-    x1 = std::min(x1, clip_.right() - 1);
+    x0 = std::max(x0, d.x);
+    x1 = std::min(x1, d.right() - 1);
     if (x0 > x1) return;
     Rgb* row = image_.row(y);
     std::fill(row + x0, row + x1 + 1, color);
@@ -122,10 +182,23 @@ void Canvas::hline(int x0, int x1, int y, Rgb color) { span(x0, x1, y, color); }
 
 void Canvas::vline(int x, int y0, int y1, Rgb color) {
     if (y0 > y1) std::swap(y0, y1);
+    const Rect d = drawable();
+    y0 = std::max(y0, d.y);
+    y1 = std::min(y1, d.bottom() - 1);
     for (int y = y0; y <= y1; ++y) pixel(x, y, color);
 }
 
 void Canvas::line(int x0, int y0, int x1, int y1, Rgb color) {
+    if (!smallLine(x0, y0, x1, y1)) {
+        // Far away points: cut the segment to the drawable area first.
+        const Rect d = drawable();
+        double ax = x0, ay = y0, bx = x1, by = y1;
+        if (d.empty() || !clipSegment(ax, ay, bx, by, d.x - 1, d.y - 1, d.right(), d.bottom())) return;
+        x0 = toPixel(std::floor(ax + 0.5));
+        y0 = toPixel(std::floor(ay + 0.5));
+        x1 = toPixel(std::floor(bx + 0.5));
+        y1 = toPixel(std::floor(by + 0.5));
+    }
     int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int err = dx + dy;
@@ -145,6 +218,11 @@ void Canvas::line(int x0, int y0, int x1, int y1, Rgb color) {
 }
 
 void Canvas::lineAA(double x0, double y0, double x1, double y1, Rgb color) {
+    if (!finite(x0) || !finite(y0) || !finite(x1) || !finite(y1)) return;
+    {
+        const Rect d = drawable();
+        if (d.empty() || !clipSegment(x0, y0, x1, y1, d.x - 2, d.y - 2, d.right() + 1, d.bottom() + 1)) return;
+    }
     bool steep = std::fabs(y1 - y0) > std::fabs(x1 - x0);
     if (steep) {
         std::swap(x0, y0);
@@ -180,18 +258,18 @@ void Canvas::lineAA(double x0, double y0, double x1, double y1, Rgb color) {
 }
 
 void Canvas::thickLine(double x0, double y0, double x1, double y1, double thickness, Rgb color) {
-    if (thickness <= 1.0) {
+    if (!(thickness > 1.0)) {  // also NaN
         lineAA(x0, y0, x1, y1, color);
         return;
     }
+    if (!finite(x0) || !finite(y0) || !finite(x1) || !finite(y1) || !finite(thickness)) return;
     // Distance from each pixel to the segment, with a 1-pixel soft edge.
     double r = thickness / 2.0;
-    int minX = static_cast<int>(std::floor(std::min(x0, x1) - r - 1)), maxX = static_cast<int>(std::ceil(std::max(x0, x1) + r + 1));
-    int minY = static_cast<int>(std::floor(std::min(y0, y1) - r - 1)), maxY = static_cast<int>(std::ceil(std::max(y0, y1) + r + 1));
-    minX = std::max(minX, clip_.x);
-    minY = std::max(minY, clip_.y);
-    maxX = std::min(maxX, clip_.right() - 1);
-    maxY = std::min(maxY, clip_.bottom() - 1);
+    const Rect d = drawable();
+    int minX = std::max(toPixel(std::floor(std::min(x0, x1) - r - 1)), d.x);
+    int maxX = std::min(toPixel(std::ceil(std::max(x0, x1) + r + 1)), d.right() - 1);
+    int minY = std::max(toPixel(std::floor(std::min(y0, y1) - r - 1)), d.y);
+    int maxY = std::min(toPixel(std::ceil(std::max(y0, y1) + r + 1)), d.bottom() - 1);
     double vx = x1 - x0, vy = y1 - y0, len2 = vx * vx + vy * vy;
     for (int y = minY; y <= maxY; ++y) {
         for (int x = minX; x <= maxX; ++x) {
@@ -206,6 +284,12 @@ void Canvas::thickLine(double x0, double y0, double x1, double y1, double thickn
 }
 
 void Canvas::dashedLine(int x0, int y0, int x1, int y1, Rgb color, int on, int off) {
+    if (!smallLine(x0, y0, x1, y1)) {
+        line(x0, y0, x1, y1, color);  // far away: solid (clipped) line
+        return;
+    }
+    on = std::max(0, on);
+    off = std::max(0, off);
     int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int err = dx + dy, step = 0, period = std::max(1, on + off);
@@ -243,7 +327,8 @@ void Canvas::rect(const Rect& r, Rgb color) {
     vline(r.right() - 1, r.y, r.bottom() - 1, color);
 }
 
-void Canvas::fillRect(const Rect& r, Rgb color) {
+void Canvas::fillRect(const Rect& r0, Rgb color) {
+    const Rect r = intersect(r0, drawable());
     for (int y = r.y; y < r.bottom(); ++y) span(r.x, r.right() - 1, y, color);
 }
 
@@ -255,7 +340,7 @@ void Canvas::fillRect(const Rect& r, Rgb color, double alpha) {
 
 void Canvas::roundRect(const Rect& r, int radius, Rgb color) {
     if (r.empty()) return;
-    radius = std::max(0, std::min(radius, std::min(r.width, r.height) / 2));
+    radius = std::max(0, std::min(std::min(radius, 1 << 16), std::min(r.width, r.height) / 2));
     int x0 = r.x + radius, x1 = r.right() - 1 - radius, y0 = r.y + radius, y1 = r.bottom() - 1 - radius;
     span(x0, x1, r.y, color);
     span(x0, x1, r.bottom() - 1, color);
@@ -281,17 +366,34 @@ void Canvas::roundRect(const Rect& r, int radius, Rgb color) {
 void Canvas::fillRoundRect(const Rect& r, int radius, Rgb color) {
     if (r.empty()) return;
     radius = std::max(0, std::min(radius, std::min(r.width, r.height) / 2));
-    for (int y = r.y; y < r.bottom(); ++y) {
+    const Rect d = drawable();
+    for (int y = std::max(r.y, d.y); y < std::min(r.bottom(), d.bottom()); ++y) {
         int inset = 0;
-        int dy = 0;
-        if (y < r.y + radius) dy = r.y + radius - y;
-        else if (y > r.bottom() - 1 - radius) dy = y - (r.bottom() - 1 - radius);
-        if (dy > 0) inset = radius - static_cast<int>(std::floor(std::sqrt(static_cast<double>(radius * radius - dy * dy)) + 0.5));
+        long long dy = 0;
+        if (y < static_cast<long long>(r.y) + radius) dy = static_cast<long long>(r.y) + radius - y;
+        else if (y > static_cast<long long>(r.bottom()) - 1 - radius) dy = y - (static_cast<long long>(r.bottom()) - 1 - radius);
+        if (dy > 0)
+            inset = radius - static_cast<int>(std::floor(
+                                 std::sqrt(std::max(0.0, static_cast<double>(radius) * radius - static_cast<double>(dy) * dy)) + 0.5));
         span(r.x + inset, r.right() - 1 - inset, y, color);
     }
 }
 
 void Canvas::circle(int cx, int cy, int radius, Rgb color) {
+    if (radius < 0) return;
+    const Rect d = drawable();
+    if (d.empty() || static_cast<long long>(cx) + radius < d.x || static_cast<long long>(cx) - radius >= d.right() ||
+        static_cast<long long>(cy) + radius < d.y || static_cast<long long>(cy) - radius >= d.bottom())
+        return;  // wholly outside
+    if (radius > 4096) {
+        // Huge: test the drawable pixels instead of walking the outline.
+        for (int y = d.y; y < d.bottom(); ++y)
+            for (int x = d.x; x < d.right(); ++x) {
+                const double dx = static_cast<double>(x) - cx, dy = static_cast<double>(y) - cy;
+                if (std::fabs(std::sqrt(dx * dx + dy * dy) - radius) < 0.5) pixel(x, y, color);
+            }
+        return;
+    }
     int x = radius, y = 0, err = 1 - radius;
     while (x >= y) {
         pixel(cx + x, cy + y, color); pixel(cx + y, cy + x, color);
@@ -309,15 +411,35 @@ void Canvas::circle(int cx, int cy, int radius, Rgb color) {
 }
 
 void Canvas::fillCircle(int cx, int cy, int radius, Rgb color) {
-    for (int dy = -radius; dy <= radius; ++dy) {
-        int dx = static_cast<int>(std::floor(std::sqrt(static_cast<double>(radius * radius - dy * dy)) + 0.5));
-        span(cx - dx, cx + dx, cy + dy, color);
+    if (radius < 0) return;
+    const Rect d = drawable();
+    const long long lo = std::max<long long>(-static_cast<long long>(radius), static_cast<long long>(d.y) - cy);
+    const long long hi = std::min<long long>(radius, static_cast<long long>(d.bottom()) - 1 - cy);
+    for (long long dy = lo; dy <= hi; ++dy) {
+        const double w = std::sqrt(std::max(0.0, static_cast<double>(radius) * radius - static_cast<double>(dy) * dy));
+        const int dx = toPixel(std::floor(w + 0.5));
+        span(Rect::addClamped(cx, -dx), Rect::addClamped(cx, dx), static_cast<int>(cy + dy), color);
     }
 }
 
+namespace {
+
+// Pixel bounds [x0, x1] x [y0, y1] of a circle of `radius` around (cx, cy)
+// grown by `grow`, cut to `d`; false when non-finite or outside.
+bool circleBounds(double cx, double cy, double radius, double grow, const Rect& d, int& x0, int& y0, int& x1, int& y1) {
+    if (!finite(cx) || !finite(cy) || !finite(radius) || d.empty()) return false;
+    x0 = std::max(d.x, toPixel(std::floor(std::max(cx - radius - grow, -1e9))));
+    x1 = std::min(d.right() - 1, toPixel(std::ceil(std::min(cx + radius + grow, 1e9))));
+    y0 = std::max(d.y, toPixel(std::floor(std::max(cy - radius - grow, -1e9))));
+    y1 = std::min(d.bottom() - 1, toPixel(std::ceil(std::min(cy + radius + grow, 1e9))));
+    return x0 <= x1 && y0 <= y1;
+}
+
+}  // namespace
+
 void Canvas::circleAA(double cx, double cy, double radius, Rgb color) {
-    int x0 = static_cast<int>(std::floor(cx - radius - 1)), x1 = static_cast<int>(std::ceil(cx + radius + 1));
-    int y0 = static_cast<int>(std::floor(cy - radius - 1)), y1 = static_cast<int>(std::ceil(cy + radius + 1));
+    int x0, y0, x1, y1;
+    if (!circleBounds(cx, cy, radius, 1, drawable(), x0, y0, x1, y1)) return;
     for (int y = y0; y <= y1; ++y) {
         for (int x = x0; x <= x1; ++x) {
             double d = std::fabs(std::sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) - radius);
@@ -328,16 +450,18 @@ void Canvas::circleAA(double cx, double cy, double radius, Rgb color) {
 
 void Canvas::ellipse(int cx, int cy, int rx, int ry, Rgb color) {
     if (rx <= 0 || ry <= 0) {
-        line(cx - rx, cy - ry, cx + rx, cy + ry, color);
+        line(Rect::addClamped(cx, -std::max(rx, -2147483647)), Rect::addClamped(cy, -std::max(ry, -2147483647)), Rect::addClamped(cx, rx),
+             Rect::addClamped(cy, ry), color);
         return;
     }
-    // Sampled by angle with enough steps to leave no gaps.
-    int steps = std::max(16, static_cast<int>(2 * kPi * std::max(rx, ry)));
-    int px = cx + rx, py = cy;
+    // Sampled by angle with enough steps to leave no gaps (bounded: huge
+    // ellipses get straight pieces, clipped by line()).
+    int steps = std::max(16, static_cast<int>(std::min(2 * kPi * std::max(rx, ry), 65536.0)));
+    int px = Rect::addClamped(cx, rx), py = cy;
     for (int i = 1; i <= steps; ++i) {
         double a = 2 * kPi * i / steps;
-        int x = cx + static_cast<int>(std::floor(rx * std::cos(a) + 0.5));
-        int y = cy + static_cast<int>(std::floor(ry * std::sin(a) + 0.5));
+        int x = Rect::addClamped(cx, toPixel(std::floor(rx * std::cos(a) + 0.5)));
+        int y = Rect::addClamped(cy, toPixel(std::floor(ry * std::sin(a) + 0.5)));
         line(px, py, x, y, color);
         px = x;
         py = y;
@@ -346,16 +470,19 @@ void Canvas::ellipse(int cx, int cy, int rx, int ry, Rgb color) {
 
 void Canvas::fillEllipse(int cx, int cy, int rx, int ry, Rgb color) {
     if (rx <= 0 || ry <= 0) return;
-    for (int dy = -ry; dy <= ry; ++dy) {
-        double t = 1.0 - static_cast<double>(dy * dy) / (static_cast<double>(ry) * ry);
-        int dx = static_cast<int>(std::floor(rx * std::sqrt(std::max(0.0, t)) + 0.5));
-        span(cx - dx, cx + dx, cy + dy, color);
+    const Rect d = drawable();
+    const long long lo = std::max<long long>(-static_cast<long long>(ry), static_cast<long long>(d.y) - cy);
+    const long long hi = std::min<long long>(ry, static_cast<long long>(d.bottom()) - 1 - cy);
+    for (long long dy = lo; dy <= hi; ++dy) {
+        double t = 1.0 - static_cast<double>(dy) * dy / (static_cast<double>(ry) * ry);
+        int dx = toPixel(std::floor(rx * std::sqrt(std::max(0.0, t)) + 0.5));
+        span(Rect::addClamped(cx, -dx), Rect::addClamped(cx, dx), static_cast<int>(cy + dy), color);
     }
 }
 
 void Canvas::arc(double cx, double cy, double radius, double startDeg, double endDeg, Rgb color) {
-    int x0 = static_cast<int>(std::floor(cx - radius - 1)), x1 = static_cast<int>(std::ceil(cx + radius + 1));
-    int y0 = static_cast<int>(std::floor(cy - radius - 1)), y1 = static_cast<int>(std::ceil(cy + radius + 1));
+    int x0, y0, x1, y1;
+    if (!circleBounds(cx, cy, radius, 1, drawable(), x0, y0, x1, y1)) return;
     for (int y = y0; y <= y1; ++y) {
         for (int x = x0; x <= x1; ++x) {
             double dx = x - cx, dy = cy - y;  // y up for angles
@@ -367,8 +494,8 @@ void Canvas::arc(double cx, double cy, double radius, double startDeg, double en
 }
 
 void Canvas::pie(double cx, double cy, double radius, double startDeg, double endDeg, Rgb color) {
-    int x0 = static_cast<int>(std::floor(cx - radius)), x1 = static_cast<int>(std::ceil(cx + radius));
-    int y0 = static_cast<int>(std::floor(cy - radius)), y1 = static_cast<int>(std::ceil(cy + radius));
+    int x0, y0, x1, y1;
+    if (!circleBounds(cx, cy, radius, 0, drawable(), x0, y0, x1, y1)) return;
     for (int y = y0; y <= y1; ++y) {
         for (int x = x0; x <= x1; ++x) {
             double dx = x - cx, dy = cy - y;
@@ -410,8 +537,9 @@ void Canvas::fillPolygon(const std::vector<Point>& points, Rgb color) {
         minY = std::min(minY, points[i].y);
         maxY = std::max(maxY, points[i].y);
     }
-    minY = std::max(minY, clip_.y);
-    maxY = std::min(maxY, clip_.bottom() - 1);
+    const Rect d = drawable();
+    minY = std::max(minY, d.y);
+    maxY = std::min(maxY, d.bottom() - 1);
     std::vector<double> xs;
     for (int y = minY; y <= maxY; ++y) {
         // Sample at the pixel centre: an edge counts when it crosses y + 0.5.
@@ -421,12 +549,12 @@ void Canvas::fillPolygon(const std::vector<Point>& points, Rgb color) {
             double y0 = points[j].y, y1 = points[i].y;
             if ((y0 <= sy && y1 > sy) || (y1 <= sy && y0 > sy)) {
                 double t = (sy - y0) / (y1 - y0);
-                xs.push_back(points[j].x + t * (points[i].x - points[j].x));
+                xs.push_back(points[j].x + t * (static_cast<double>(points[i].x) - points[j].x));
             }
         }
         std::sort(xs.begin(), xs.end());
         for (size_t k = 0; k + 1 < xs.size(); k += 2) {
-            int x0 = static_cast<int>(std::ceil(xs[k] - 0.5)), x1 = static_cast<int>(std::floor(xs[k + 1] - 0.5));
+            int x0 = toPixel(std::ceil(xs[k] - 0.5)), x1 = toPixel(std::floor(xs[k + 1] - 0.5));
             if (x1 >= x0) span(x0, x1, y, color);
         }
     }
@@ -437,7 +565,11 @@ void Canvas::fillPolygon(const std::vector<Point>& points, Rgb color) {
 
 void Canvas::gradient(const Rect& r, Rgb from, Rgb to, bool vertical) {
     int n = vertical ? r.height : r.width;
-    for (int i = 0; i < n; ++i) {
+    const Rect v = intersect(r, drawable());  // only the visible part is walked
+    if (v.empty()) return;
+    const long long first = vertical ? static_cast<long long>(v.y) - r.y : static_cast<long long>(v.x) - r.x;
+    const long long last = first + (vertical ? v.height : v.width);
+    for (int i = static_cast<int>(std::max(0LL, first)); i < std::min<long long>(n, last); ++i) {
         Rgb c = lerp(from, to, n > 1 ? static_cast<double>(i) / (n - 1) : 0);
         if (vertical) span(r.x, r.right() - 1, r.y + i, c);
         else vline(r.x + i, r.y, r.bottom() - 1, c);
@@ -446,7 +578,11 @@ void Canvas::gradient(const Rect& r, Rgb from, Rgb to, bool vertical) {
 
 void Canvas::gradient(const Rect& r, Colormap map, bool vertical) {
     int n = vertical ? r.height : r.width;
-    for (int i = 0; i < n; ++i) {
+    const Rect v = intersect(r, drawable());
+    if (v.empty()) return;
+    const long long first = vertical ? static_cast<long long>(v.y) - r.y : static_cast<long long>(v.x) - r.x;
+    const long long last = first + (vertical ? v.height : v.width);
+    for (int i = static_cast<int>(std::max(0LL, first)); i < std::min<long long>(n, last); ++i) {
         Rgb c = colormap(map, n > 1 ? static_cast<double>(i) / (n - 1) : 0);
         if (vertical) span(r.x, r.right() - 1, r.y + i, c);
         else vline(r.x + i, r.y, r.bottom() - 1, c);
@@ -456,7 +592,7 @@ void Canvas::gradient(const Rect& r, Colormap map, bool vertical) {
 // ------------------------------------------------------------------ images --
 
 void Canvas::drawImage(const Image& source, int x, int y) {
-    Rect target = intersect(gfx::rect(x, y, source.width(), source.height()), clip_);
+    Rect target = intersect(gfx::rect(x, y, source.width(), source.height()), drawable());
     for (int ty = target.y; ty < target.bottom(); ++ty) {
         const Rgb* src = source.row(ty - y) + (target.x - x);
         std::copy(src, src + target.width, image_.row(ty) + target.x);
@@ -464,14 +600,14 @@ void Canvas::drawImage(const Image& source, int x, int y) {
 }
 
 void Canvas::drawImage(const Image& source, int x, int y, double alpha) {
-    Rect target = intersect(gfx::rect(x, y, source.width(), source.height()), clip_);
+    Rect target = intersect(gfx::rect(x, y, source.width(), source.height()), drawable());
     for (int ty = target.y; ty < target.bottom(); ++ty)
         for (int tx = target.x; tx < target.right(); ++tx) pixel(tx, ty, source.get(tx - x, ty - y), alpha);
 }
 
 void Canvas::drawImage(const Image& source, const Rect& target, bool smooth) {
     if (source.empty() || target.empty()) return;
-    Rect area = intersect(target, clip_);
+    Rect area = intersect(target, drawable());
     double sx = static_cast<double>(source.width()) / target.width;
     double sy = static_cast<double>(source.height()) / target.height;
     for (int y = area.y; y < area.bottom(); ++y) {
@@ -497,7 +633,7 @@ void Canvas::drawImage(const Image& source, const Rect& target, bool smooth) {
 }
 
 void Canvas::drawSprite(const Image& source, int x, int y, Rgb transparent) {
-    Rect target = intersect(gfx::rect(x, y, source.width(), source.height()), clip_);
+    Rect target = intersect(gfx::rect(x, y, source.width(), source.height()), drawable());
     for (int ty = target.y; ty < target.bottom(); ++ty) {
         for (int tx = target.x; tx < target.right(); ++tx) {
             Rgb c = source.get(tx - x, ty - y);
@@ -509,8 +645,14 @@ void Canvas::drawSprite(const Image& source, int x, int y, Rgb transparent) {
 // -------------------------------------------------------------------- text --
 
 int Canvas::text(int x, int y, const std::string& text, Rgb color, Font font, int scale) {
-    scale = std::max(1, scale);
+    scale = fontScale(scale);
+    const int advance = (font == Font::Font5x7 ? 6 : 4) * scale;
+    const Rect d = drawable();
     for (size_t i = 0; i < text.size(); ++i) {
+        if (x >= d.right()) {  // the rest is past the right edge: only count it
+            const long long end = x + static_cast<long long>(text.size() - i) * advance;
+            return static_cast<int>(std::min(end, 2147483647LL));
+        }
         if (font == Font::Font5x7) {
             const unsigned char* g = fontdata::kFont5x7[glyphIndex5x7(text[i])];
             for (int col = 0; col < 5; ++col)
@@ -542,9 +684,9 @@ void Canvas::text(const Rect& box, const std::string& s, Rgb color, Align align,
 // ------------------------------------------------------------------ scroll --
 
 void Canvas::scroll(const Rect& area, int dx, int dy, Rgb fill) {
-    Rect r = intersect(area, clip_);
+    Rect r = intersect(area, drawable());
     if (r.empty()) return;
-    if (std::abs(dx) >= r.width || std::abs(dy) >= r.height) {
+    if (std::abs(static_cast<long long>(dx)) >= r.width || std::abs(static_cast<long long>(dy)) >= r.height) {
         fillRect(r, fill);
         return;
     }

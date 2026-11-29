@@ -44,6 +44,18 @@
 //    braille and Latin text are); double-width CJK / emoji are not handled.
 //  * Colors are 24-bit in the Surface; the Display sends them as truecolor
 //    or as the nearest xterm-256 color (ColorMode).
+//  * Text may come from anywhere (radio data, files, the network), so no
+//    control character ever reaches the terminal: Painter stores every code
+//    point through safeCodePoint() and Display / renderLines() filter again
+//    when they write bytes.  Invalid UTF-8 decodes to U+FFFD.
+//
+//  Contributing
+//  ------------
+//  * Never store a control character into a Cell: write cells through
+//    Painter::put / fill / text (they call safeCodePoint), or call
+//    safeCodePoint() yourself before setting Cell::ch directly.
+//  * Never emit a Cell's code point without safeCodePoint() (Display and
+//    renderLines do): that is the second line of defence.
 // ============================================================================
 #ifndef GRAPHICX_UI_H
 #define GRAPHICX_UI_H
@@ -82,10 +94,30 @@ inline bool operator!=(const Cell& a, const Cell& b) { return !(a == b); }
 
 // ----------------------------------------------------------------- UTF-8 --
 
+// Appends the UTF-8 bytes of codePoint (surrogates and values above
+// U+10FFFF are written as U+FFFD).
 void appendUtf8(std::string& out, std::uint32_t codePoint);
-// Decodes the code point at text[pos] and advances pos (invalid bytes give
-// U+FFFD).
+// Decodes the code point at text[pos] and advances pos.  Strict: invalid
+// bytes, overlong forms, surrogates and values above U+10FFFF give U+FFFD
+// (one byte consumed), so "\xC0\x9B" can never smuggle an ESC.
 std::uint32_t nextCodePoint(const std::string& text, size_t& pos);
+
+// What may be stored in a Cell and sent to the terminal:
+//   C0 controls U+0000..U+001F (ESC, BEL, BS, CR, LF, TAB ...), DEL U+007F,
+//   C1 controls U+0080..U+009F (some terminals read U+009B as CSI) and the
+//   line / paragraph separators U+2028 / U+2029 become ' ';
+//   bidi embeddings / overrides / isolates U+202A..U+202E, U+2066..U+2069
+//   (they can disguise text), surrogates and values above U+10FFFF become
+//   U+FFFD;
+//   everything else is returned unchanged.
+std::uint32_t safeCodePoint(std::uint32_t codePoint);
+// True when safeCodePoint(codePoint) == codePoint.
+inline bool isSafeCodePoint(std::uint32_t codePoint) { return safeCodePoint(codePoint) == codePoint; }
+// `text` decoded and re-encoded with every code point through
+// safeCodePoint() (invalid UTF-8 -> U+FFFD), for untrusted text that goes
+// somewhere other than a Painter (a log, a file, a window title).
+// keepNewlines: '\n' is kept (default) instead of becoming ' '.
+std::string sanitize(const std::string& text, bool keepNewlines = true);
 // Number of columns `text` takes (= code points; see the terminal notes).
 int columns(const std::string& text);
 // At most `width` columns; adds "…" when it cut something (and width > 1).
@@ -202,6 +234,7 @@ public:
     void columnBar(const Rect& r, double fraction, Rgb fg, Rgb bg);
 
 private:
+    Rect visible(const Rect& local) const;  // local r cut to the drawable cells
     Surface& surface_;
     Rect area_;  // absolute origin and size (local (0,0) = area_.x, area_.y)
     Rect clip_;  // absolute: drawing allowed here (area within the parents)
@@ -237,6 +270,20 @@ private:
     std::vector<std::uint8_t> bits_;  // braille bit pattern per cell
     std::vector<Rgb> colors_;
 };
+
+// ---------------------------------------------------------- renderLines --
+
+// A Surface as plain lines of text, for printing to a pipe, a file or a
+// terminal without taking it over: one line per row ending in "\n", colours
+// and attributes as escape codes (only when they change, reset at each line's
+// end) unless `colors` is false (then characters only).  Display is for live
+// full-screen output; this is for printing a finished picture.
+//
+//     gfx::ui::Surface s(60, 12);
+//     gfx::ui::Painter p(s);
+//     p.box(p.bounds(), gfx::hex(0xffb000), gfx::ui::Border::Rounded, " Report ");
+//     std::cout << gfx::ui::renderLines(s);
+std::string renderLines(const Surface& surface, ColorMode mode = ColorMode::TrueColor, bool colors = true);
 
 // --------------------------------------------------------------- Display --
 
@@ -274,22 +321,51 @@ private:
 
 // ---------------------------------------------------------------- layout --
 
-// A size along one axis for split(): fixed cells, percent of the total, or
-// a share of what is left after fixed and percent sizes (flex).
+// A width or height in cells (preferred sizes, measurements).
+struct Extent {
+    int width, height;
+};
+inline Extent extent(int width, int height) {
+    Extent e = {width, height};
+    return e;
+}
+
+// A size along one axis, for split*() and for layouts (layout.h):
+//   fixed(n)     n cells
+//   percent(p)   p % of the space
+//   flex(share)  a share of what is left after the others (default 1)
+//   fit()        the widget's own preferred size (Widget::preferredSize;
+//                layouts only: split*() treats it as flex)
+// Any of them can be limited: fit().atLeast(3), flex().atMost(40).
 struct Size {
-    enum Kind { Fixed, Percent, Flex } kind;
+    enum Kind { Fixed, Percent, Flex, Fit } kind;
     double value;
+    int min, max;  // cells; 0 = no limit
+    Size atLeast(int cells) const {
+        Size s = *this;
+        s.min = cells;
+        return s;
+    }
+    Size atMost(int cells) const {
+        Size s = *this;
+        s.max = cells;
+        return s;
+    }
 };
 inline Size fixed(int cells) {
-    Size s = {Size::Fixed, static_cast<double>(cells)};
+    Size s = {Size::Fixed, static_cast<double>(cells), 0, 0};
     return s;
 }
 inline Size percent(double pct) {
-    Size s = {Size::Percent, pct};
+    Size s = {Size::Percent, pct, 0, 0};
     return s;
 }
 inline Size flex(double share = 1) {
-    Size s = {Size::Flex, share};
+    Size s = {Size::Flex, share, 0, 0};
+    return s;
+}
+inline Size fit() {
+    Size s = {Size::Fit, 0, 0, 0};
     return s;
 }
 

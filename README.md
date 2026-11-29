@@ -3,13 +3,21 @@
 Draw pictures, animations, video **and complete user interfaces** in a text
 terminal, in C++11, with no dependencies.
 
-Graphicx has three layers; use only the ones you need:
+It is made for every level of experience: a beginner gets a good-looking,
+mouse-and-keyboard program in ten lines with the defaults; an expert can
+change everything, write new widgets, run their own main loop and test the
+whole interface offscreen.
 
-| Layer | Header | What it gives you |
-|-------|--------|-------------------|
-| Pictures | `graphicx.h` | any `gfx::Image` as terminal text (half blocks, ASCII, colored ASCII), `gfx::Screen` for 60 fps video with only the changed cells sent |
+Use only the layers you need:
+
+| Layer | Headers | What it gives you |
+|-------|---------|-------------------|
+| Pictures | `graphicx.h`, `image_io.h`, `png.h` | any `gfx::Image` as terminal text (half blocks, ASCII, colored ASCII), `gfx::Screen` for 60 fps animation and video with only the changed cells sent; load JPG/PNG/BMP/GIF, save PNG |
 | Drawing | `canvas.h`, `color.h` | a pixel canvas: lines (anti-aliased, thick, dashed), rectangles, rounded rectangles, circles, ellipses, arcs, pies, polygons, gradients, images, two bitmap fonts; colors, colormaps (Turbo, Inferno, Viridis ...) and themes |
-| Interfaces | `ui.h`, `widgets.h` | a cell surface with boxes, text and pictures in half blocks, quadrants or braille; a diff renderer; an `App` with focus, mouse and keys; ~25 widgets: buttons, sliders, radio groups, text inputs, lists, tables, tabs, menus, dialogs, meters, sparklines, bar charts, plots, waterfalls, big text |
+| Cells | `ui.h` | a cell surface with boxes, text and pictures in half blocks, quadrants or braille; a diff renderer; braille dot plotting |
+| Interfaces | `widgets.h`, `views.h`, `controls.h`, `charts.h`, `richtext.h` | an `App` (focus, mouse, keys, popups, timers, notices) and ~40 widgets: buttons, toggles, sliders, inputs, drop-downs, spin boxes, check lists, trees, tables (sortable), tabs (closable), menus, dialogs, text logs, rich (colored) text, meters, level meters, gauges, heatmaps, plots, waterfalls, strips and raster pictures, big text |
+| Composition | `layout.h`, `actions.h`, `dialogs.h`, `form.h` | layouts that adapt to the window (no coordinates), actions shared by keys, menus and toolbars, ready-made dialogs, forms bound to your variables |
+| Tools | `testing.h`, `export.h` | `TestScreen` to test an interface offscreen; screenshots and high-resolution chart exports to PNG |
 
 ```
 ********************++++++++++++++++++++++++====================
@@ -70,6 +78,35 @@ int main() {
 c++ -std=c++11 -Igraphicx/include main.cpp graphicx/build/libgraphicx.a -o show
 ```
 
+A complete interface (mouse and keyboard, any window size):
+
+```cpp
+#include <graphicx/tui.h>   // the whole interface toolkit
+
+int main() {
+    gfx::ui::App app;                                       // the amber theme
+    gfx::ui::Label hello("Hello! Press the button or q.");
+    gfx::ui::Button quit("Quit");
+    quit.onPress = [&]() { app.quit(); };
+    app.actions().add("quit", "Quit", [&]() { app.quit(); }).key('q');
+    app.setLayout(gfx::ui::column().padding(1).add(hello, gfx::ui::fixed(1)).add(quit, gfx::ui::fit()));
+    app.run();                                              // until Quit, q or Ctrl+C
+}
+```
+
+### Where to go next
+
+| Read | When |
+|------|------|
+| [docs/GUIDE.md](docs/GUIDE.md) | you are new: a step-by-step tutorial, from the first app to a dashboard |
+| [docs/GRAPHICS.md](docs/GRAPHICS.md) | pictures, drawing, colormaps, animation, PNG |
+| [docs/COOKBOOK.md](docs/COOKBOOK.md) | "how do I ...?" recipes |
+| [docs/ADVANCED.md](docs/ADVANCED.md) | custom widgets, layout and action internals, your own main loop, testing, performance |
+| [docs/REFERENCE.md](docs/REFERENCE.md) | every class and function |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | the rules for changing Graphicx |
+| [spec.md](spec.md) | the specification: decisions, requirements, evidence, open problems |
+| `examples/` | small programs: `ui-*` for interfaces, `gfx-*` for pictures |
+
 Requirements: a C++11 compiler. The core has no dependencies. Image loading
 bundles stb_image. The terminal helpers need a POSIX system (macOS, Linux).
 The video player needs `ffmpeg` and `ffprobe` installed.
@@ -81,10 +118,11 @@ The video player needs `ffmpeg` and `ffprobe` installed.
 Pick one:
 
 1. **Copy the files.** Add `include/` to your include path and compile the
-   `.cpp` files you need:
+   `.cpp` files you need (or simply all of `src/*.cpp`):
    - `src/graphicx.cpp`: always (the core).
    - `src/image_io.cpp`: to load picture files. Add `-isystem third_party`.
    - `src/terminal.cpp`: for full-screen mode, terminal size and keys.
+   - everything else in `src/` for interfaces (they need each other).
 2. **Static library.** Run `make lib`, then build with
    `-I<path>/include` and link `<path>/build/libgraphicx.a`.
 3. **Git submodule.** This is how TBoyEmu uses it:
@@ -275,22 +313,25 @@ rectangle into rows or columns: `splitRows(r, {fixed(3), flex(), percent(25)}, g
 ### Widgets: `graphicx/widgets.h`
 
 ```cpp
-gfx::terminal::Session session;
-session.enableMouse(true);
-gfx::ui::App app(gfx::theme("amber"));
-
-gfx::ui::Slider volume("Volume", 0, 100, 50);
-gfx::ui::Button quit("Quit");
-quit.onPress = [&]() { app.quit(); };
-app.add(volume);
-app.add(quit);
-app.bindKey('q', [&]() { app.quit(); });
-app.onLayout = [&](const gfx::Rect& screen) {      // called on every resize
-    volume.bounds = gfx::rect(2, 2, screen.width - 4, 1);
-    quit.bounds = gfx::rect(2, 4, 10, 1);
-};
-app.run(session, 30, [&]() { /* update values before each frame */ });
+using namespace gfx::ui;
+App app(gfx::theme("amber"));
+Slider volume("Volume", 0, 100, 50);
+Toolbar toolbar;
+StatusBar status;
+app.actions().add("quit", "Quit", [&]() { app.quit(); }).key('q');     // a key ...
+app.actions().add("louder", "Louder", [&]() { volume.set(volume.value + 5); }).key('+');
+toolbar.action("louder").action("quit");                                // ... and a button
+app.setLayout(column()
+                  .add(toolbar, fit())                // as many rows as it needs
+                  .add(Layout(volume).padding(1), fixed(3))
+                  .add(spacer(), flex())              // what is left
+                  .add(status, fixed(1)));
+app.every(1.0, [&]() { app.notify("tick"); });      // timers; notices show in the status bar
+app.run(30, [&]() { /* update values before each frame */ });
 ```
+
+Older programs that place widgets themselves (`onLayout`, `bounds`) keep
+working.
 
 The `App` keeps the focus (Tab / Shift+Tab, or a click), sends keys to the
 focused widget and then to `bindKey` bindings, sends mouse events to the
@@ -313,6 +354,13 @@ top. Programs with their own loop call `app.dispatch(event)` and
 | `Slider`, `TextInput` | value with keys, wheel and drag; one-line editor with filter and cursor |
 | `ListBox`, `Table`, `Tabs` | scrolling lists and tables with selection, tab bar (names lose their padding when they would not fit) |
 | `Menu`, `Dialog` | popup menu with shortcuts and check marks, modal message box |
+| `Toolbar` (`actions.h`) | buttons and drop-down menus from actions; wraps onto more rows |
+| `InputDialog` (`dialogs.h`) | one-line question with OK / Cancel (what `app.ask` uses) |
+| `TextView`, `StripView`, `RasterView`, `ScrollView`, `LevelMeter` (`views.h`) | a log that follows its tail, a strip of columns pushed in at the right, a picture built row by row, anything scrollable, several level meters |
+| `RichLabel` (`richtext.h`) | text with `[b]bold[/b] [good]colors[/]` markup |
+| `Dropdown`, `SpinBox`, `CheckList`, `TreeView`, `KeyValue` (`controls.h`) | combo box, number with arrows, list of check boxes, tree, aligned properties |
+| `Form` (`form.h`) | labelled fields bound to your variables, laid out by itself |
+| `Heatmap`, `Gauge` (`charts.h`) | a grid of values in colour, a dial |
 
 Every widget takes its colors from the `Theme`, so every theme works
 everywhere, and everything clickable also works from the keyboard.
@@ -367,8 +415,57 @@ keys: space = pause / resume, q or Esc = quit
 
 ## Examples
 
-| File | Shows |
-|------|-------|
+`make examples` builds every program in `examples/` as `bin/example-<name>`.
+Each one is short and commented for learners; the guides say which to read
+when.
+
+**Interfaces** (`ui-*`, see [docs/GUIDE.md](docs/GUIDE.md) and [docs/COOKBOOK.md](docs/COOKBOOK.md))
+
+| Example | Shows |
+|---------|-------|
+| `ui-hello` | the smallest complete interface (a label, buttons, a layout, `run()`) |
+| `ui-form` | a settings `Form` bound to variables, a notice on Save, confirm before quitting |
+| `ui-layout` | every layout container and size kind; a sidebar that disappears on narrow screens |
+| `ui-dialogs` | `message`, `ask` (with validation), `confirm`, a popup menu, notices in each tone |
+| `ui-actions-menus` | actions with keys, a toolbar with menus, a right-click menu, generated help |
+| `ui-controls` | every input control: drop-down, spin box, slider, toggles, radio groups, check list, closable tabs |
+| `ui-log-viewer` | a `TextView` that follows its tail, coloured markup, filtering |
+| `ui-charts` | `Plot` with markers and bands, `BarChart`, `Heatmap`, `Gauge` styles |
+| `ui-dashboard` | gauges, level meters, sparklines, plots and a heatmap fed by timers |
+| `ui-spectrum` | a pretend radio: spectrum, waterfall and S-meter, tuned with the mouse |
+| `ui-file-browser` | a lazily loaded `TreeView`, a sortable `Table`, details in a `KeyValue` |
+| `ui-themes` | every theme, switched live; a custom theme; 256-colour mode |
+| `ui-custom-widget` | for experts: two widgets written from scratch (DotCanvas, Painter, mouse drag) |
+| `ui-main-loop` | your own main loop (`readEvent` → `dispatch` → `frame`) |
+| `ui-screenshot` | screenshots and an `ImageComposer` report as PNG, no terminal needed |
+| `ui-testing` | testing an interface offscreen with `TestScreen` (PASS/FAIL) |
+| `dashboard` | the original tour of the basic widgets |
+
+**Pictures** (`gfx-*`, see [docs/GRAPHICS.md](docs/GRAPHICS.md))
+
+| Example | Shows |
+|---------|-------|
+| `gfx-hello-picture` | an Image, a Canvas and `render()` in five lines |
+| `gfx-shapes` | every Canvas primitive in a gallery; `--png` export |
+| `gfx-text` | both built-in fonts, scales, alignment, effects |
+| `gfx-colormaps` | every colormap; a heat map with any of them |
+| `gfx-pixel-modes` | one picture in half blocks, quadrants, braille and ASCII |
+| `gfx-image-file` | load a picture file and fit it to the terminal, with options |
+| `gfx-palette` | the 256-colour palette, nearest colours, brightness and contrast |
+| `gfx-gauge-canvas` | dial gauges drawn with Canvas |
+| `gfx-png-save` | paint a picture and save it as PNG |
+| `gfx-chart-image` | a complete chart drawn into an image and saved as PNG |
+| `gfx-picture-panel` | pictures inside a text interface (`Painter::image`, `DotCanvas`) |
+| `gfx-clock` | an analogue clock, animated |
+| `gfx-plasma` | the animation loop with `gfx::Screen`: timing, resize, colour modes |
+| `gfx-starfield` | 3-D stars with anti-aliased streaks |
+| `gfx-sprite` | sprites with transparency over a background |
+| `gfx-mandelbrot` | a zoomable Mandelbrot set |
+| `gfx-life` | Conway's Game of Life in braille dots |
+| `gfx-waterfall` | a spectrum and scrolling waterfall drawn with Canvas |
+| `hello`, `show-image`, `animation`, `canvas` | the original picture examples |
+
+------|-------|
 | `examples/hello.cpp` | build a picture in memory and print it in all three styles |
 | `examples/show-image.cpp` | load a file and fill the terminal with it |
 | `examples/animation.cpp` | 30 fps full-screen animation with `gfx::Screen`; keys 1/2/3 switch style, q quits |
@@ -390,25 +487,55 @@ include/graphicx/terminal.h   size, full-screen Session, keys, mouse, events
 include/graphicx/color.h      colors, colormaps, themes
 include/graphicx/canvas.h     pixel drawing (shapes, lines, fonts, images)
 include/graphicx/png.h        PNG writer (own deflate)
-include/graphicx/ui.h         cell surface, painter, braille dots, display, layout
-include/graphicx/widgets.h    App and widgets
+include/graphicx/ui.h         cell surface, painter, braille dots, display, sizes
+include/graphicx/widgets.h    App and the basic widgets
+include/graphicx/layout.h     layout trees
+include/graphicx/actions.h    actions, menus from actions, Toolbar
+include/graphicx/dialogs.h    InputDialog (App::message / ask / confirm)
+include/graphicx/views.h      TextView, StripView, RasterView, ScrollView, LevelMeter
+include/graphicx/richtext.h   color markup, RichLabel
+include/graphicx/controls.h   Dropdown, SpinBox, CheckList, TreeView, KeyValue
+include/graphicx/form.h       Form
+include/graphicx/charts.h     Heatmap, Gauge
+include/graphicx/export.h     screenshots, chart images, ImageComposer
+include/graphicx/testing.h    TestScreen
 src/                          implementations (font_data.h: the bitmap fonts)
 tools/                        gfx-convert, gfx-play
-examples/                     hello, show-image, animation, canvas, dashboard
-tests/test_graphicx.cpp       unit tests of the picture layer (make test)
-tests/test_ui.cpp             unit tests of drawing, interface, widgets and input
+examples/                     ui-* (interfaces), gfx-* (pictures), and the originals
+docs/                         GUIDE, GRAPHICS, COOKBOOK, ADVANCED, REFERENCE
+tests/                        test_graphicx, test_ui, test_core, test_views,
+                              test_controls, test_export, test_security (make test)
 third_party/stb_image.h       image decoder (public domain / MIT, by Sean Barrett)
 ```
 
 ## Contributing
 
-- **Code:** C++11 only. Keep `graphicx.h` free of platform code. Every file
-  starts with a header explaining what it does and how it fits in.
-- **Tests:** add a `CHECK` in `tests/test_graphicx.cpp` (pictures) or
-  `tests/test_ui.cpp` (drawing, interface) for every behavior you add or fix. `make test` must pass. The tests need no terminal or
-  files.
-- **Speed:** `Screen::draw()` runs once per video frame. Keep it free of
-  allocations.
+See [CONTRIBUTING.md](CONTRIBUTING.md): the layers, the rules (strict C++11,
+no dependencies, every file and public member commented, keyboard and mouse
+for everything, backward compatible), how to add a widget, and how to test it
+offscreen with `TestScreen`.
+
+## Security
+
+Graphicx is built for programs that show text and pictures they do not
+control (files, networks, radio):
+
+- No control character, escape sequence, bidi override or invalid UTF-8 from
+  any widget's text reaches the terminal: it is filtered when a character is
+  stored and again when bytes are sent.
+- Terminal input (keys, pastes, mouse reports) is parsed without recursion
+  and with bounds.
+- Pictures from outside should be loaded with `gfx::untrustedImageLimits()`
+  (JPEG and PNG only, at most 4096 x 4096): declared sizes are checked before
+  any decoding.
+- What remains the program's job: escape outside text before putting it into
+  rich-text markup (`escapeRich`, or `TextView::setMarkup(false)`), sanitize
+  it before writing it to files (`gfx::ui::sanitize`), and keep all widget
+  calls on one thread.
+
+See [docs/ADVANCED.md](docs/ADVANCED.md) ("Untrusted text and pictures") and
+`tests/test_security.cpp`. Report security problems privately to the
+maintainer through GitHub.
 
 ## Third-party code
 

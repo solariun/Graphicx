@@ -31,9 +31,15 @@
 //
 //  Terminal notes
 //  --------------
-//  * Input mode: canonical mode and echo are switched off (keys arrive one
-//    by one, unseen); Ctrl+C still raises SIGINT, which only sets a flag
-//    (interrupted()) so the program can exit cleanly.
+//  * Input mode (makeRaw()): canonical mode, echo, IEXTEN (Ctrl+V / Ctrl+O),
+//    XON/XOFF flow control (so Ctrl+S / Ctrl+Q reach the program and Ctrl+S
+//    cannot freeze the output) and CR/NL translation are switched off; keys
+//    arrive one by one, unseen, Enter as CR.  ISIG stays on: Ctrl+C still
+//    raises SIGINT, which only sets a flag (interrupted()) so the program
+//    can exit cleanly.
+//  * Input is parsed defensively (parseEvent): malformed, overlong or
+//    unknown sequences are skipped, numbers saturate, invalid UTF-8 gives
+//    U+FFFD, and no input can make it recurse or read out of bounds.
 //  * "CSI ?1049h" switches to the alternate screen (the shell's screen
 //    comes back on exit), "CSI ?25l" hides the cursor, "CSI ?7l" stops
 //    line wrapping at the right edge.
@@ -43,12 +49,16 @@
 //  Contributing
 //  ------------
 //  Keep it small and dependency-free.  Windows is not supported (it would
-//  need a separate implementation of this file).
+//  need a separate implementation of this file).  parseEvent() takes bytes
+//  that anyone can type or paste: keep it iterative (no recursion), bounded
+//  and free of signed overflow.
 // ============================================================================
 #ifndef GRAPHICX_TERMINAL_H
 #define GRAPHICX_TERMINAL_H
 
 #include <string>
+
+struct termios;  // <termios.h>
 
 namespace gfx {
 namespace terminal {
@@ -120,6 +130,12 @@ bool parseEvent(std::string& bytes, Event& event);
 // Name of a key for help texts and debugging ("F5", "PgUp", "Ctrl+X", "a").
 std::string keyName(const Event& event);
 
+// The input mode Session uses, applied to `settings` (from tcgetattr):
+// clears ICANON, ECHO, IEXTEN, IXON, IXOFF, ICRNL, INLCR, IGNCR and ISTRIP;
+// VMIN = VTIME = 0; ISIG is kept (Ctrl+C -> interrupted()).  Include
+// <termios.h> to call it.
+void makeRaw(::termios& settings);
+
 // Full-screen terminal mode for the lifetime of the object (RAII).
 class Session {
 public:
@@ -137,6 +153,10 @@ public:
     // Mouse reporting (clicks, drags, wheel; SGR 1006 mode).  Off by default;
     // switched off again when the session ends.
     void enableMouse(bool on);
+    // The same, also reporting the pointer's movement with no button held
+    // (MouseAction::Move: hover effects, Heatmap::onHover).  More input to
+    // read, so off unless asked.
+    void enableMouse(bool on, bool motion);
     // Waits up to timeoutMs (0 = just check, -1 = forever) for the next
     // event.  Returns false (event.type None) on timeout.  A pending resize
     // is reported first, as EventType::Resize.

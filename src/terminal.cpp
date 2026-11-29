@@ -27,6 +27,9 @@
 //  Contributing
 //  ------------
 //  Only async-signal-safe work in the signal handlers (setting a flag).
+//  parseEvent() reads untrusted bytes (anything can be typed or pasted):
+//  no recursion, numbers saturate, every index is checked against the
+//  buffer, and invalid UTF-8 becomes U+FFFD (never a control code point).
 // ============================================================================
 #include "graphicx/terminal.h"
 
@@ -37,6 +40,8 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <vector>
 
 namespace gfx {
@@ -65,6 +70,16 @@ void readAvailable(std::string& into, int timeoutMs) {
 
 }  // namespace
 
+void makeRaw(termios& t) {
+    // Keys one by one, unseen; Ctrl+V / Ctrl+O not swallowed (IEXTEN).
+    t.c_lflag &= static_cast<tcflag_t>(~(ICANON | ECHO | IEXTEN));
+    // No XON/XOFF: Ctrl+S / Ctrl+Q are keys, and Ctrl+S can't freeze the
+    // output.  Enter arrives as CR (no CR/NL translation), all 8 bits kept.
+    t.c_iflag &= static_cast<tcflag_t>(~(IXON | IXOFF | ICRNL | INLCR | IGNCR | ISTRIP));
+    t.c_cc[VMIN] = 0;
+    t.c_cc[VTIME] = 0;
+}
+
 Size size() {
     Size s = {80, 24};
     winsize ws;
@@ -91,9 +106,7 @@ Event::Event()
 Session::Session(bool alternateScreen) : alternateScreen_(alternateScreen), restoreInput_(false), mouse_(false) {
     if (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &gSaved) == 0) {
         termios raw = gSaved;
-        raw.c_lflag &= static_cast<tcflag_t>(~(ICANON | ECHO));
-        raw.c_cc[VMIN] = 0;
-        raw.c_cc[VTIME] = 0;
+        makeRaw(raw);
         tcsetattr(STDIN_FILENO, TCSANOW, &raw);
         restoreInput_ = true;
     }
@@ -163,6 +176,12 @@ int Session::readKey(int timeoutMs) {
 
 // ------------------------------------------------------------------ events --
 
+void Session::enableMouse(bool on, bool motion) {
+    enableMouse(on);
+    if (on && motion) write("\x1b[?1003h");  // any-motion tracking
+    else if (!on) write("\x1b[?1003l");
+}
+
 void Session::enableMouse(bool on) {
     // 1000: clicks, 1002: drags (motion with a button held), 1006: SGR
     // coordinates (no 223-column limit).
@@ -181,47 +200,76 @@ void applyModifier(Event& e, int param) {
     e.ctrl = (bits & 4) != 0;
 }
 
-// Splits "a;b;c" into integers (missing values = 0).
+// Splits "a;b;c" into integers (missing values = 0).  Values saturate at
+// kMaxParam and at most 16 are kept: long digit runs from a hostile paste
+// can't overflow an int or grow the list.
+const int kMaxParam = 1000000;
 std::vector<int> splitParams(const std::string& text) {
     std::vector<int> values(1, 0);
     for (size_t i = 0; i < text.size(); ++i) {
         char c = text[i];
-        if (c == ';' || c == ':') values.push_back(0);
-        else if (c >= '0' && c <= '9') values.back() = values.back() * 10 + (c - '0');
+        if (c == ';' || c == ':') {
+            if (values.size() >= 16) break;
+            values.push_back(0);
+        } else if (c >= '0' && c <= '9') {
+            int& v = values.back();
+            v = v >= kMaxParam / 10 ? kMaxParam : v * 10 + (c - '0');
+        }
     }
     return values;
 }
 
-// Number of bytes of the UTF-8 sequence starting with lead byte c.
-int utf8Length(unsigned char c) {
-    if (c < 0x80) return 1;
-    if ((c & 0xE0) == 0xC0) return 2;
-    if ((c & 0xF0) == 0xE0) return 3;
-    if ((c & 0xF8) == 0xF0) return 4;
-    return 1;  // stray continuation byte: taken as one
+// Strict UTF-8 (RFC 3629) at the front of `s`: sets cp and n (bytes).
+// Returns 1 = done, 0 = need more bytes, -1 = invalid (cp = U+FFFD, n = 1).
+int decodeUtf8(const std::string& s, std::uint32_t& cp, size_t& n) {
+    const unsigned char c = static_cast<unsigned char>(s[0]);
+    cp = 0xFFFD;
+    n = 1;
+    if (c < 0x80) {
+        cp = c;
+        return 1;
+    }
+    size_t len;
+    unsigned char lo = 0x80, hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) {
+        len = 2;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+        len = 3;
+        if (c == 0xE0) lo = 0xA0;
+        if (c == 0xED) hi = 0x9F;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+        len = 4;
+        if (c == 0xF0) lo = 0x90;
+        if (c == 0xF4) hi = 0x8F;
+    } else {
+        return -1;  // stray continuation, overlong lead (C0 / C1) or F5..FF
+    }
+    std::uint32_t v = c & (0x7F >> len);
+    for (size_t i = 1; i < len; ++i) {
+        if (i >= s.size()) return 0;  // the rest has not arrived yet
+        const unsigned char d = static_cast<unsigned char>(s[i]);
+        if (i == 1 ? (d < lo || d > hi) : (d & 0xC0) != 0x80) return -1;
+        v = (v << 6) | (d & 0x3F);
+    }
+    cp = v;
+    n = len;
+    return 1;
 }
 
-int decodeUtf8(const std::string& s, size_t n) {
-    unsigned char c = static_cast<unsigned char>(s[0]);
-    if (n == 1) return c;
-    int cp = c & (0x7F >> n);
-    for (size_t i = 1; i < n; ++i) cp = (cp << 6) | (static_cast<unsigned char>(s[i]) & 0x3F);
-    return cp;
-}
-
-}  // namespace
-
-bool parseEvent(std::string& pending_, Event& e) {
+// One step of parseEvent: an event (1), not enough bytes yet (0), or
+// something consumed and ignored (-1: unknown sequence).  Never recurses.
+int parseStep(std::string& pending_, Event& e) {
     e = Event();
-    if (pending_.empty()) return false;
-    unsigned char c = static_cast<unsigned char>(pending_[0]);
+    const unsigned char c = static_cast<unsigned char>(pending_[0]);
 
     if (c != 0x1B) {
-        int n = utf8Length(c);
-        if (pending_.size() < static_cast<size_t>(n)) return false;  // wait for the rest
+        std::uint32_t cp;
+        size_t n;
+        const int r = decodeUtf8(pending_, cp, n);
+        if (r == 0) return 0;  // wait for the rest
         e.type = EventType::Key;
-        if (n > 1) {
-            e.key = decodeUtf8(pending_, static_cast<size_t>(n));
+        if (n > 1 || r < 0) {
+            e.key = static_cast<int>(cp);
         } else if (c == '\r' || c == '\n') {
             e.key = KeyEnter;
         } else if (c == '\t') {
@@ -237,33 +285,36 @@ bool parseEvent(std::string& pending_, Event& e) {
         } else {
             e.key = c;
         }
-        pending_.erase(0, static_cast<size_t>(n));
-        return true;
-    }
-
-    if (pending_.size() == 1) {
-        e.type = EventType::Key;
-        e.key = KeyEscape;
-        pending_.erase(0, 1);
-        return true;
-    }
-    char second = pending_[1];
-    if (second != '[' && second != 'O') {
-        // Alt+key: Esc followed by the key.
-        pending_.erase(0, 1);
-        if (!parseEvent(pending_, e)) {
-            e.type = EventType::Key;
-            e.key = KeyEscape;
-            return true;
-        }
-        e.alt = true;
-        return true;
+        pending_.erase(0, n);
+        return 1;
     }
 
     // CSI ( "Esc [" ) or SS3 ( "Esc O" ): parameters, then a final byte.
+    // (The caller handled a lone Esc and Alt+key; anything else is dropped.)
+    if (pending_.size() < 2 || (pending_[1] != '[' && pending_[1] != 'O')) {
+        pending_.erase(0, 1);
+        return -1;
+    }
+    // An unterminated run longer than any real key (a hostile paste) is
+    // dropped instead of waited for; terminated ones parse whatever their
+    // length (splitParams is bounded).
+    const size_t kMaxPending = 4096;
     size_t end = 2;
-    while (end < pending_.size() && (static_cast<unsigned char>(pending_[end]) < 0x40 || static_cast<unsigned char>(pending_[end]) > 0x7E)) ++end;
-    if (end >= pending_.size()) return false;  // incomplete
+    while (end < pending_.size()) {
+        const unsigned char b = static_cast<unsigned char>(pending_[end]);
+        if (b >= 0x40 && b <= 0x7E) break;  // final byte
+        if (b < 0x20) {
+            // A control byte (a new Esc ...) cuts it: drop what came so far.
+            pending_.erase(0, end);
+            return -1;
+        }
+        ++end;
+    }
+    if (end >= pending_.size() && end > kMaxPending) {
+        pending_.erase(0, end);
+        return -1;
+    }
+    if (end >= pending_.size()) return 0;  // incomplete
     std::string params = pending_.substr(2, end - 2);
     char final = pending_[end];
     pending_.erase(0, end + 1);
@@ -272,11 +323,12 @@ bool parseEvent(std::string& pending_, Event& e) {
     if (!params.empty() && params[0] == '<' && (final == 'M' || final == 'm')) {
         // SGR mouse: "<b;x;y" + M (press / motion) or m (release).
         std::vector<int> v = splitParams(params.substr(1));
-        if (v.size() < 3) return parseEvent(pending_, e);
+        if (v.size() < 3) return -1;
         int b = v[0];
         e.type = EventType::Mouse;
-        e.x = v[1] - 1;
-        e.y = v[2] - 1;
+        // 1-based on the wire; kept in 0 .. 32767 whatever was sent.
+        e.x = std::max(0, std::min(v[1] - 1, 32767));
+        e.y = std::max(0, std::min(v[2] - 1, 32767));
         e.shift = (b & 4) != 0;
         e.alt = (b & 8) != 0;
         e.ctrl = (b & 16) != 0;
@@ -289,45 +341,101 @@ bool parseEvent(std::string& pending_, Event& e) {
             if (b & 32) e.action = e.button == MouseButton::None ? MouseAction::Move : MouseAction::Drag;
             else e.action = final == 'M' ? MouseAction::Press : MouseAction::Release;
         }
-        return true;
+        return 1;
     }
 
     std::vector<int> v = splitParams(params);
     if (v.size() >= 2) applyModifier(e, v[1]);
     switch (final) {
-        case 'A': e.key = KeyUp; return true;
-        case 'B': e.key = KeyDown; return true;
-        case 'C': e.key = KeyRight; return true;
-        case 'D': e.key = KeyLeft; return true;
-        case 'H': e.key = KeyHome; return true;
-        case 'F': e.key = KeyEnd; return true;
-        case 'Z': e.key = KeyBackTab; e.shift = true; return true;
-        case 'P': e.key = KeyF1; return true;
-        case 'Q': e.key = KeyF2; return true;
-        case 'R': e.key = KeyF3; return true;
-        case 'S': e.key = KeyF4; return true;
+        case 'A': e.key = KeyUp; return 1;
+        case 'B': e.key = KeyDown; return 1;
+        case 'C': e.key = KeyRight; return 1;
+        case 'D': e.key = KeyLeft; return 1;
+        case 'H': e.key = KeyHome; return 1;
+        case 'F': e.key = KeyEnd; return 1;
+        case 'Z': e.key = KeyBackTab; e.shift = true; return 1;
+        case 'P': e.key = KeyF1; return 1;
+        case 'Q': e.key = KeyF2; return 1;
+        case 'R': e.key = KeyF3; return 1;
+        case 'S': e.key = KeyF4; return 1;
         case 'u':  // kitty keyboard protocol: code;modifiers u
-            e.key = v[0] == 13 ? static_cast<int>(KeyEnter) : v[0] == 9 ? static_cast<int>(KeyTab)
-                  : v[0] == 27 ? static_cast<int>(KeyEscape) : v[0] == 127 ? static_cast<int>(KeyBackspace) : v[0];
-            return true;
+            if (v[0] == 13) e.key = KeyEnter;
+            else if (v[0] == 9) e.key = KeyTab;
+            else if (v[0] == 27) e.key = KeyEscape;
+            else if (v[0] == 127 || v[0] == 8) e.key = KeyBackspace;
+            else if (v[0] < 32 || (v[0] >= 0x7F && v[0] < 0xA0) || (v[0] >= 0xD800 && v[0] <= 0xDFFF) || v[0] > 0x10FFFF) return -1;
+            else e.key = v[0];
+            return 1;
         case '~':
             switch (v[0]) {
-                case 1: case 7: e.key = KeyHome; return true;
-                case 4: case 8: e.key = KeyEnd; return true;
-                case 2: e.key = KeyInsert; return true;
-                case 3: e.key = KeyDelete; return true;
-                case 5: e.key = KeyPageUp; return true;
-                case 6: e.key = KeyPageDown; return true;
-                case 11: case 12: case 13: case 14: case 15: e.key = KeyF1 + (v[0] - 11); return true;
-                case 17: case 18: case 19: case 20: case 21: e.key = KeyF6 + (v[0] - 17); return true;
-                case 23: case 24: e.key = KeyF11 + (v[0] - 23); return true;
+                case 1: case 7: e.key = KeyHome; return 1;
+                case 4: case 8: e.key = KeyEnd; return 1;
+                case 2: e.key = KeyInsert; return 1;
+                case 3: e.key = KeyDelete; return 1;
+                case 5: e.key = KeyPageUp; return 1;
+                case 6: e.key = KeyPageDown; return 1;
+                case 11: case 12: case 13: case 14: case 15: e.key = KeyF1 + (v[0] - 11); return 1;
+                case 17: case 18: case 19: case 20: case 21: e.key = KeyF6 + (v[0] - 17); return 1;
+                case 23: case 24: e.key = KeyF11 + (v[0] - 23); return 1;
                 default: break;
             }
             break;
         default: break;
     }
     // Something we don't handle (focus, paste brackets, reports): skip it.
-    return parseEvent(pending_, e);
+    return -1;
+}
+
+}  // namespace
+
+bool parseEvent(std::string& pending_, Event& e) {
+    for (;;) {  // unknown sequences are skipped: a loop, never recursion
+        e = Event();
+        if (pending_.empty()) return false;
+        if (pending_[0] == 0x1B) {
+            if (pending_.size() == 1) {
+                e.type = EventType::Key;
+                e.key = KeyEscape;
+                pending_.erase(0, 1);
+                return true;
+            }
+            // Alt+key: Esc(s) followed by the key.
+            size_t escapes = 0;
+            while (pending_.size() >= 2 && pending_[0] == 0x1B && pending_[1] != '[' && pending_[1] != 'O') {
+                pending_.erase(0, 1);
+                ++escapes;
+            }
+            if (escapes > 0) {
+                int r = -1;
+                while (r < 0 && !pending_.empty()) {
+                    if (pending_[0] == 0x1B && (pending_.size() == 1 || (pending_[1] != '[' && pending_[1] != 'O'))) {
+                        e = Event();
+                        e.type = EventType::Key;
+                        e.key = KeyEscape;
+                        pending_.erase(0, 1);
+                        r = 1;
+                        break;
+                    }
+                    r = parseStep(pending_, e);
+                }
+                if (r <= 0) {  // nothing complete after the Esc: the Esc key itself
+                    e = Event();
+                    e.type = EventType::Key;
+                    e.key = KeyEscape;
+                    e.alt = escapes > 1;
+                    return true;
+                }
+                e.alt = true;
+                return true;
+            }
+        }
+        const int r = parseStep(pending_, e);
+        if (r > 0) return true;
+        if (r == 0) {
+            e = Event();
+            return false;
+        }
+    }
 }
 
 bool Session::readEvent(Event& event, int timeoutMs) {
@@ -368,7 +476,8 @@ std::string keyName(const Event& e) {
     }
     // Code point -> UTF-8.
     int cp = e.key;
-    if (cp < 0) return name + "?";
+    // Never a control character or an invalid code point in a name.
+    if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) return name + "?";
     if (cp < 0x80) {
         name.push_back(static_cast<char>(cp));
     } else if (cp < 0x800) {

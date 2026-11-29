@@ -25,7 +25,8 @@ namespace gfx {
 
 namespace {
 
-std::uint8_t clamp8(double v) { return static_cast<std::uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v + 0.5)); }
+// NaN gives 0 (converting NaN to an integer is undefined behaviour).
+std::uint8_t clamp8(double v) { return static_cast<std::uint8_t>(!(v > 0) ? 0 : (v > 255 ? 255 : v + 0.5)); }
 
 const char* const kMapNames[] = {"classic", "turbo", "inferno", "viridis", "ice", "grey", "amber", "green", "hot"};
 const int kMapCount = 9;

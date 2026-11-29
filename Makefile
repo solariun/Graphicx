@@ -14,12 +14,14 @@ CXXFLAGS ?= -O2
 CXXFLAGS += -std=c++11 -Wall -Wextra -Wpedantic -MMD -MP -Iinclude -isystem third_party
 
 LIB      := build/libgraphicx.a
-LIB_SRCS := src/graphicx.cpp src/image_io.cpp src/terminal.cpp src/color.cpp src/canvas.cpp src/ui.cpp src/widgets.cpp src/png.cpp
+LIB_SRCS := src/graphicx.cpp src/image_io.cpp src/terminal.cpp src/color.cpp src/canvas.cpp src/ui.cpp src/widgets.cpp src/png.cpp \
+            src/layout.cpp src/actions.cpp src/dialogs.cpp src/testing.cpp \
+            src/views.cpp src/richtext.cpp src/controls.cpp src/form.cpp src/charts.cpp src/export.cpp
 LIB_OBJS := $(LIB_SRCS:src/%.cpp=build/%.o)
 
 TOOLS    := bin/gfx-convert bin/gfx-play
-EXAMPLES := bin/example-hello bin/example-show-image bin/example-animation bin/example-canvas bin/example-dashboard
-TESTS    := bin/test-graphicx bin/test-ui
+EXAMPLES := $(patsubst examples/%.cpp,bin/example-%,$(wildcard examples/*.cpp))
+TESTS    := bin/test-graphicx bin/test-ui bin/test-core bin/test-views bin/test-controls bin/test-export bin/test-security
 
 .PHONY: all lib tools examples test clean
 
@@ -55,9 +57,22 @@ bin/test-ui: tests/test_ui.cpp $(LIB)
 	@mkdir -p bin
 	$(CXX) $(CXXFLAGS) $< $(LIB) -o $@
 
+bin/test-core: tests/test_core.cpp $(LIB)
+	@mkdir -p bin
+	$(CXX) $(CXXFLAGS) $< $(LIB) -o $@
+
+bin/test-%: tests/test_%.cpp $(LIB)
+	@mkdir -p bin
+	$(CXX) $(CXXFLAGS) $< $(LIB) -o $@
+
 test: $(TESTS)
 	./bin/test-graphicx
 	./bin/test-ui
+	./bin/test-core
+	./bin/test-views
+	./bin/test-controls
+	./bin/test-export
+	./bin/test-security
 
 clean:
 	rm -rf build bin

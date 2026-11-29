@@ -18,7 +18,7 @@
 //  --------------
 //  Draw with a Canvas, then show the Image with gfx::render / gfx::Screen
 //  (graphicx.h), or place it in a user interface region with
-//  gfx::ui::Surface::drawImage (ui.h), which can also use braille dots
+//  gfx::ui::Painter::image (ui.h), which can also use braille dots
 //  (2x4 pixels per cell) or quadrants (2x2) for finer detail.
 //
 //  Example
@@ -55,10 +55,16 @@ inline Point point(int x, int y) {
 
 struct Rect {
     int x, y, width, height;
-    int right() const { return x + width; }    // one past the last column
-    int bottom() const { return y + height; }  // one past the last row
+    // One past the last column / row.  Saturating: a huge width or height
+    // (from hostile sizes) never overflows int.
+    int right() const { return addClamped(x, width); }
+    int bottom() const { return addClamped(y, height); }
     bool empty() const { return width <= 0 || height <= 0; }
     bool contains(int px, int py) const { return px >= x && py >= y && px < right() && py < bottom(); }
+    static int addClamped(int a, int b) {
+        const long long s = static_cast<long long>(a) + b;
+        return s > 2147483647LL ? 2147483647 : (s < -2147483647LL - 1 ? -2147483647 - 1 : static_cast<int>(s));
+    }
 };
 inline Rect rect(int x, int y, int width, int height) {
     Rect r;
@@ -68,13 +74,17 @@ inline Rect rect(int x, int y, int width, int height) {
     r.height = height;
     return r;
 }
+inline bool operator==(const Rect& a, const Rect& b) {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+inline bool operator!=(const Rect& a, const Rect& b) { return !(a == b); }
 Rect intersect(const Rect& a, const Rect& b);
 // r shrunk by `by` on every side (grows with a negative value).
 Rect inset(const Rect& r, int by);
 
 enum class Font {
     Font5x7,  // 5x7 pixels in a 6x8 box: full printable ASCII
-    Font3x5   // 3x5 pixels in a 4x6 box: digits, upper-case letters, . : - + / %
+    Font3x5   // 3x5 pixels in a 4x6 box: every character from space to '_' (lower case drawn as capitals)
 };
 // Size of `text` in pixels (width includes letter spacing, minus the last).
 int textWidth(const std::string& text, Font font = Font::Font5x7, int scale = 1);
@@ -158,7 +168,12 @@ public:
 
 private:
     void span(int x0, int x1, int y, Rgb color);  // clipped horizontal run
-    bool inClip(int x, int y) const { return x >= clip_.x && y >= clip_.y && x < clip_.right() && y < clip_.bottom(); }
+    // Inside the clip and the image (the image may have been resized since
+    // the clip was set: never write outside its pixels).
+    bool inClip(int x, int y) const {
+        return x >= clip_.x && y >= clip_.y && x < clip_.right() && y < clip_.bottom() && x < image_.width() && y < image_.height();
+    }
+    Rect drawable() const;  // the clip cut to the image's current size
 
     Image& image_;
     Rect clip_;

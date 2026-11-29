@@ -17,8 +17,19 @@
 //  PNG (ISO/IEC 15948): signature, IHDR (8-bit, colour type 2 RGB or 0
 //  grey), one IDAT, IEND.  Each row is filtered with the filter (None, Sub,
 //  Up, Average, Paeth) that gives the smallest sum of absolute values.
+//
+//  Contributing
+//  ------------
+//  Keep encodePng's size limit (2^28 pixels) and the int-safe positions in
+//  zlibCompress: sizes must never overflow, and shared tables must be
+//  initialised thread-safely (function-local statics).
 // ============================================================================
 #include "graphicx/png.h"
+
+#include <cerrno>
+#include <cstdlib>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -91,19 +102,23 @@ unsigned adler32(const unsigned char* d, size_t n) {
     return (b << 16) | a;
 }
 
-unsigned crc32(const unsigned char* d, size_t n, unsigned crc = 0) {
-    static unsigned table[256];
-    static bool ready = false;
-    if (!ready) {
+struct CrcTable {
+    unsigned v[256];
+    CrcTable() {
         for (unsigned i = 0; i < 256; ++i) {
             unsigned c = i;
             for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            table[i] = c;
+            v[i] = c;
         }
-        ready = true;
     }
+};
+
+unsigned crc32(const unsigned char* d, size_t n, unsigned crc = 0) {
+    // A function-local static: C++11 initialises it once, thread-safely
+    // (two threads may encode PNGs at the same time).
+    static const CrcTable table;
     crc = ~crc;
-    for (size_t i = 0; i < n; ++i) crc = table[(crc ^ d[i]) & 0xFF] ^ (crc >> 8);
+    for (size_t i = 0; i < n; ++i) crc = table.v[(crc ^ d[i]) & 0xFF] ^ (crc >> 8);
     return ~crc;
 }
 
@@ -137,11 +152,14 @@ std::string zlibCompress(const unsigned char* data, size_t size) {
     w.bits(1, 1);                              // final block
     w.bits(1, 2);                              // fixed Huffman
     const int kHash = 1 << 15, kWindow = 32768, kChain = 32;
-    std::vector<int> head(kHash, -1), prev(size > 0 ? size : 1, -1);
+    // Positions are kept as int: beyond 1 GiB only literals are written
+    // (valid, just not compressed) so nothing overflows.
+    const bool matching = size <= (static_cast<size_t>(1) << 30);
+    std::vector<int> head(kHash, -1), prev(matching && size > 0 ? size : 1, -1);
     size_t i = 0;
     while (i < size) {
         int bestLen = 0, bestDist = 0;
-        if (i + 3 <= size) {
+        if (matching && i + 3 <= size) {
             unsigned h = ((data[i] << 10) ^ (data[i + 1] << 5) ^ data[i + 2]) & (kHash - 1);
             int cand = head[h];
             for (int c = 0; c < kChain && cand >= 0 && static_cast<int>(i) - cand <= kWindow; ++c) {
@@ -160,7 +178,7 @@ std::string zlibCompress(const unsigned char* data, size_t size) {
         if (bestLen >= 3) match(w, bestLen, bestDist);
         else literal(w, data[i]);
         // Index every position passed over.
-        for (size_t k = 0; k < step && i + k + 3 <= size; ++k) {
+        for (size_t k = 0; matching && k < step && i + k + 3 <= size; ++k) {
             unsigned h = ((data[i + k] << 10) ^ (data[i + k + 1] << 5) ^ data[i + k + 2]) & (kHash - 1);
             prev[i + k] = head[h];
             head[h] = static_cast<int>(i + k);
@@ -175,6 +193,10 @@ std::string zlibCompress(const unsigned char* data, size_t size) {
 
 std::string encodePng(const Image& image) {
     if (image.empty()) return std::string();
+    // PNG sizes are 31-bit and our buffers must fit memory: refuse pictures
+    // over 2^28 pixels (16384 x 16384) rather than overflow.
+    if (static_cast<unsigned long long>(image.width()) * static_cast<unsigned long long>(image.height()) > (1ULL << 28))
+        return std::string();
     const int width = image.width(), height = image.height();
     bool grey = true;
     for (int y = 0; y < height && grey; ++y) {
@@ -240,17 +262,35 @@ std::string encodePng(const Image& image) {
 bool savePng(const std::string& path, const Image& image, std::string& error) {
     std::string bytes = encodePng(image);
     if (bytes.empty()) {
-        error = "empty image";
+        error = image.empty() ? "empty image" : "image too large (over 2^28 pixels)";
         return false;
     }
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) {
+    // Written to a new temporary file beside it, then renamed over `path`:
+    // never a half-written PNG, and a symbolic link at `path` is replaced,
+    // not followed.
+    std::string tmp = path + ".tmp-XXXXXX";
+    std::vector<char> name(tmp.begin(), tmp.end());
+    name.push_back('\0');
+    const int fd = mkstemp(&name[0]);
+    if (fd < 0) {
         error = "cannot create " + path;
         return false;
     }
-    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
-    ok = std::fclose(f) == 0 && ok;
-    if (!ok) error = "cannot write " + path;
+    fchmod(fd, 0644);
+    size_t done = 0;
+    bool ok = true;
+    while (ok && done < bytes.size()) {
+        const ssize_t n = write(fd, bytes.data() + done, bytes.size() - done);
+        if (n > 0) done += static_cast<size_t>(n);
+        else if (n < 0 && errno == EINTR) continue;
+        else ok = false;
+    }
+    ok = close(fd) == 0 && ok;
+    if (ok) ok = std::rename(&name[0], path.c_str()) == 0;
+    if (!ok) {
+        std::remove(&name[0]);
+        error = "cannot write " + path;
+    }
     return ok;
 }
 

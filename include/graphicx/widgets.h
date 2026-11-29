@@ -53,11 +53,36 @@
 //  pointers (add() / remove()).  Positions are set by the program (usually
 //  in App::onLayout with the ui::split* helpers).  Programs with their own
 //  main loop call App::dispatch(event) and App::frame(out) instead of run().
+//
+//  Lifetimes and callbacks
+//  -----------------------
+//  * A widget may be destroyed before or after its App: whichever goes
+//    first detaches the other (Widget::~Widget removes it, App::~App
+//    forgets every widget it was given).
+//  * Callbacks (onPress, onPick, onClose, actions, timers, key bindings)
+//    may replace themselves, open other dialogs, add or cancel timers,
+//    replace actions or clear a Form / Toolbar: the library runs a copy of
+//    the std::function and touches nothing of the caller after it.  Do not
+//    destroy a widget from inside its own callback otherwise (defer it with
+//    App::after(0, ...)).
+//
+//  Contributing
+//  ------------
+//  * Run a callback stored in an object as a copy (`std::function<...> f =
+//    onX; f(...)`) and return right after it when the callback may destroy
+//    or reconfigure that object.
+//  * Every pointer the App keeps (focus, capture, popups, focusBefore_) is
+//    cleared in remove(); keep that list complete when adding one.
+//  * Text from outside is drawn through Painter, which never stores control
+//    characters (ui.h): don't bypass it.
 // ============================================================================
 #ifndef GRAPHICX_WIDGETS_H
 #define GRAPHICX_WIDGETS_H
 
+#include <deque>
 #include <functional>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -71,6 +96,10 @@ namespace ui {
 using terminal::Event;
 
 class App;
+class Layout;       // layout.h
+class Actions;      // actions.h
+class InputDialog;  // dialogs.h
+class Dialog;
 
 // ------------------------------------------------------------------ Widget --
 
@@ -82,9 +111,17 @@ public:
     Rect bounds;   // in screen cells (set by the program's layout)
     bool visible;  // hidden widgets are neither drawn nor get events
     bool enabled;  // disabled widgets are drawn dimmed and get no events
-    std::string tooltip;  // shown in the App's status line while focused (optional)
+    std::string tooltip;  // shown at the right of a StatusBar while this widget has the keys (optional)
 
     virtual bool focusable() const { return false; }
+    // Whether a click gives it the keyboard focus (default true).  Toolbars
+    // say no, so clicking them leaves the keys where they were.
+    virtual bool focusOnClick() const { return focusable(); }
+    // The size this widget would like, in cells, given the space on offer
+    // (layouts call it for fit() sizes).  0 in a dimension = no
+    // preference.  The default: 0 x 0, except where a widget knows better
+    // (a Label its text, a Button its label, a Toolbar its rows ...).
+    virtual Extent preferredSize(int availableWidth, int availableHeight) const;
     // Draws inside `p` (local coordinates, clipped to bounds).
     virtual void draw(Painter& p, const Theme& theme, bool focused) = 0;
     // Mouse events arrive with x / y relative to bounds.  Return true when
@@ -103,9 +140,13 @@ private:
 
 // --------------------------------------------------------------------- App --
 
+// How a notice looks (App::notify).
+enum class Tone { Normal, Good, Warn, Bad };
+
 class App {
 public:
     explicit App(const Theme& theme = gfx::theme("amber"));
+    ~App();
 
     void setTheme(const Theme& theme) { theme_ = theme; }
     const Theme& theme() const { return theme_; }
@@ -118,8 +159,17 @@ public:
     // Popups / modal widgets (menus, dialogs): drawn last; while one is
     // open, keys go to it and clicks outside it close it (unless modal).
     void openPopup(Widget& widget, bool modal = false);
+    // Closes it; the keyboard focus goes back to where it was before the
+    // popup opened (whether it closed by a pick, Esc or a click outside).
     void closePopup(Widget& widget);
+    // For containers that draw and route events to widgets of their own
+    // (Form, ScrollView ...): gives `widget` this App (focus, popups,
+    // timers, theme) without adding it to the drawn list.
+    void adopt(Widget& widget);
     bool popupOpen() const { return !popups_.empty(); }
+    // True while `widget` is added, adopted or a popup of this App.  Only
+    // compares the pointer: safe to ask about a widget that may be gone.
+    bool attached(const Widget* widget) const;
 
     void focus(Widget& widget);
     // No widget focused: keys go straight to the bindings / onUnhandled
@@ -155,6 +205,63 @@ public:
     // Simple main loop: frames at `fps`, events in between; returns after
     // quit() or Ctrl+C.  `onTick` (optional) runs before every frame.
     void run(terminal::Session& session, int fps = 30, std::function<void()> onTick = std::function<void()>());
+    // The same with a terminal session of its own (alternate screen, mouse
+    // on, everything restored on return): the whole program can be
+    //     gfx::ui::App app;  ...add widgets...  app.run();
+    void run(int fps = 30, std::function<void()> onTick = std::function<void()>());
+    // run() without a Session also reports the pointer's movement with no
+    // button held (hover; default false).
+    bool mouseMotion;
+
+    // ---- layout (layout.h): the widgets' places, recomputed every frame
+    // (so hidden widgets collapse and sizes follow the window).  Widgets in
+    // the tree are added to the App in tree order if they are not already.
+    void setLayout(const Layout& root);
+    // The screen: the terminal's size, or a fixed size (offscreen use,
+    // tests: TestScreen); 0 x 0 = the terminal's again.
+    void setScreenSize(int columns, int rows);
+    Rect screen() const;
+
+    // ---- time and timers.  now() is monotonic seconds (or the source set
+    // with setTimeSource, e.g. a test's clock).  Timers run before frames.
+    double now() const;
+    void setTimeSource(std::function<double()> source);
+    int every(double seconds, std::function<void()> action);  // returns an id
+    int after(double seconds, std::function<void()> action);  // once
+    void cancelTimer(int id);
+
+    // ---- notices: a short message for a few seconds.  A StatusBar shows
+    // it at its left; without one, it is drawn as a toast, bottom right.
+    void notify(const std::string& text, double seconds = 4, Tone tone = Tone::Normal);
+    bool noticeActive() const;
+    const std::string& notice() const { return notice_; }
+    Tone noticeTone() const { return noticeTone_; }
+
+    // ---- actions (actions.h): named commands with an optional key, shown
+    // in menus and toolbars with that key.  trigger() runs one by id.
+    Actions& actions();
+    bool trigger(const std::string& id);
+
+    // ---- ready-made dialogs (dialogs.h), modal, centred:
+    //   message:  a text and an OK button;
+    //   ask:      a one-line answer (Enter / OK, Esc / Cancel); `validate`
+    //             (optional) returns an error text to keep the dialog open;
+    //   confirm:  Yes / No (onYes runs on Yes).
+    void message(const std::string& title, const std::string& text, std::function<void()> onClose = std::function<void()>());
+    void ask(const std::string& title, const std::string& label, const std::string& initial,
+             std::function<void(const std::string&)> onOk, const std::string& hint = std::string(),
+             std::function<std::string(const std::string&)> validate = std::function<std::string(const std::string&)>());
+    void confirm(const std::string& title, const std::string& text, std::function<void()> onYes,
+                 const std::string& yes = "Yes", const std::string& no = "No");
+
+    // ---- an event filter, before anything else sees an event: return true
+    // to swallow it (key recorders, global shortcuts, debugging).
+    std::function<bool(const Event&)> eventFilter;
+
+    // Widgets in drawing order (normal layer).
+    const std::vector<Widget*>& widgets() const { return widgets_; }
+    // Set by a StatusBar that showed the notice this frame (no toast then).
+    void noticeShown() { noticeShown_ = true; }
     void quit() { quit_ = true; }
     bool quitting() const { return quit_; }
 
@@ -175,6 +282,13 @@ private:
     };
     Widget* widgetAt(int x, int y);
     std::vector<Widget*> focusables() const;
+    void runTimers();
+    void drawToast(Painter& screen);
+    struct Timer {
+        int id;
+        double due, period;  // period 0 = once
+        std::function<void()> action;
+    };
 
     Theme theme_;
     Surface surface_;
@@ -182,6 +296,8 @@ private:
     std::vector<Widget*> widgets_;
     std::vector<Widget*> popups_;
     std::vector<bool> modal_;
+    std::vector<Widget*> focusBefore_;  // the focus when each popup opened
+    std::vector<Widget*> known_;        // every widget whose app_ is this (detached in ~App)
     std::vector<Binding> bindings_;
     Widget* focus_;
     Widget* capture_;  // receives drags / release after a press
@@ -189,6 +305,18 @@ private:
     bool quit_;
     bool cursorWanted_;
     int cursorX_, cursorY_;
+    int fixedColumns_, fixedRows_;
+    std::function<double()> timeSource_;
+    std::vector<Timer> timers_;
+    int nextTimer_;
+    std::string notice_;
+    double noticeUntil_;
+    Tone noticeTone_;
+    bool noticeShown_;
+    std::unique_ptr<Layout> layout_;
+    std::unique_ptr<Actions> actions_;
+    std::unique_ptr<InputDialog> askDialog_;
+    std::unique_ptr<Dialog> messageDialog_, confirmDialog_;
 };
 
 // ------------------------------------------------------------- displays --
@@ -202,24 +330,35 @@ public:
     bool useColor;        // color below instead of the theme's text color
     Rgb color;
     std::uint8_t attrs;
+    Label& setText(const std::string& s) { text = s; return *this; }
+    Label& setAlign(Align a) { align = a; return *this; }
+    Label& setWrap(bool on = true) { wrap = on; return *this; }
+    Label& setColor(Rgb c) { useColor = true; color = c; return *this; }
+    Label& setAttrs(std::uint8_t a) { attrs = a; return *this; }
+    Extent preferredSize(int availableWidth, int availableHeight) const;
     void draw(Painter& p, const Theme& t, bool focused);
 };
 
-// A titled frame; place child widgets inside inner().
+// A titled frame; place child widgets inside inner() (or use
+// layout.h's framed(panel, content)).
 class Panel : public Widget {
 public:
     explicit Panel(const std::string& title = std::string(), Border border = Border::Rounded);
     std::string title;
     Border border;
     bool filled;  // paint the theme's panel color inside (default true)
+    std::function<void()> onTitleClick;  // a click on the top border (optional)
     Rect inner() const { return inset(bounds, 1); }
+    Panel& setTitle(const std::string& s) { title = s; return *this; }
     void draw(Painter& p, const Theme& t, bool focused);
+    bool handle(const Event& e);
 };
 
 class Separator : public Widget {
 public:
     explicit Separator(bool vertical = false) : vertical(vertical) {}
     bool vertical;
+    Extent preferredSize(int, int) const { return vertical ? extent(1, 0) : extent(0, 1); }
     void draw(Painter& p, const Theme& t, bool focused);
 };
 
@@ -232,6 +371,10 @@ public:
         bool useColors;  // false = theme colors
     };
     std::vector<Segment> left, right;
+    bool showNotices;   // the App's notice (App::notify) at the left (default true)
+    bool showTooltips;  // the focused widget's tooltip at the right (default true)
+    StatusBar() : showNotices(true), showTooltips(true) {}
+    Extent preferredSize(int availableWidth, int) const { return extent(availableWidth, 1); }
     void clear() {
         left.clear();
         right.clear();
@@ -251,6 +394,9 @@ public:
     bool on;
     bool useColor;
     Rgb color;  // when useColor (default: theme good)
+    Led& setOn(bool b) { on = b; return *this; }
+    Led& setColor(Rgb c) { useColor = true; color = c; return *this; }
+    Extent preferredSize(int, int) const { return extent(columns(label) + (label.empty() ? 1 : 2), 1); }
     void draw(Painter& p, const Theme& t, bool focused);
 };
 
@@ -271,6 +417,8 @@ public:
     double value;  // 0..1
     bool showPercent;
     std::string label;  // drawn left of the bar
+    ProgressBar& setValue(double v) { value = v; return *this; }
+    Extent preferredSize(int, int) const { return extent(0, 1); }
     void draw(Painter& p, const Theme& t, bool focused);
 };
 
@@ -289,6 +437,10 @@ public:
     bool segmented;           // ▮▮▮ blocks instead of a smooth bar
     // Peak hold with decay: call each frame with the new value.
     void update(double newValue, double decayPerCall = 0.5);
+    Meter& setRange(double lo, double hi) { min = lo; max = hi; return *this; }
+    Meter& setZones(double warn, double bad) { warnAt = warn; badAt = bad; return *this; }
+    Meter& setLabel(const std::string& s) { label = s; return *this; }
+    Extent preferredSize(int, int) const { return extent(0, scale.empty() ? 1 : 2); }
     void draw(Painter& p, const Theme& t, bool focused);
 };
 
@@ -300,6 +452,7 @@ public:
     bool useColor;
     Rgb color;
     void push(double v, size_t keep = 256);
+    Extent preferredSize(int, int) const { return extent(0, 1); }
     void draw(Painter& p, const Theme& t, bool focused);
 };
 
@@ -326,15 +479,27 @@ public:
         Rgb color;
         bool fill;               // dots from the line down to the bottom
         bool useColor;           // false = theme accent
+        Series() : color(rgb(255, 255, 255)), fill(false), useColor(false) {}
+        Series(const std::vector<double>& values, bool filled = false)
+            : y(values), color(rgb(255, 255, 255)), fill(filled), useColor(false) {}
+        Series(const std::vector<double>& values, Rgb c, bool filled = false)
+            : y(values), color(c), fill(filled), useColor(true) {}
+        // All four fields in order, as the brace form {y, color, fill, useColor}
+        // that older code uses.
+        Series(const std::vector<double>& values, Rgb c, bool filled, bool ownColor)
+            : y(values), color(c), fill(filled), useColor(ownColor) {}
     };
     struct Marker {              // vertical line at x, optional label on top
         double x;
         Rgb color;
         std::string label;
+        Marker(double atX = 0, Rgb c = rgb(255, 255, 255), const std::string& text = std::string())
+            : x(atX), color(c), label(text) {}
     };
     struct BandArea {            // shaded background between x0 and x1
         double x0, x1;
         Rgb color;
+        BandArea(double from = 0, double to = 0, Rgb c = rgb(64, 64, 64)) : x0(from), x1(to), color(c) {}
     };
     std::vector<Series> series;
     std::vector<Marker> markers;
@@ -346,6 +511,23 @@ public:
     // Peak-preserving: when there are more points than dots, each dot
     // column shows the maximum of its points (spectra) instead of a sample.
     bool maxDecimation;
+    // Automatic y range (yMin == yMax) options:
+    //   symmetric  -m .. +m around 0 (oscilloscopes), with 15 % headroom;
+    //   rangeFall  0 = follow the data at once; else the range grows at
+    //              once and shrinks by this fraction per frame (0.05: calm);
+    //   minSpan    the range never narrower than this (noise stays small).
+    bool symmetric;
+    double rangeFall;
+    double minSpan;
+    Plot& setXRange(double lo, double hi) { xMin = lo; xMax = hi; return *this; }
+    Plot& setYRange(double lo, double hi) { yMin = lo; yMax = hi; return *this; }
+    Plot& setAutoRange(bool symmetricAroundZero = false, double fall = 0.05, double minimumSpan = 0) {
+        yMin = yMax = 0;
+        symmetric = symmetricAroundZero;
+        rangeFall = fall;
+        minSpan = minimumSpan;
+        return *this;
+    }
 
     // Clicks / drags / wheel on the plot area, with the x value under the
     // pointer (and y value).
@@ -359,6 +541,10 @@ public:
 
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);
+
+private:
+    double autoLo_, autoHi_;
+    bool haveAuto_;
 };
 
 // Scrolling spectrogram: addRow() pushes a new line at the top (newest
@@ -376,11 +562,21 @@ public:
     // reducing).  Rows are 2 per cell (half blocks).
     void addRow(const std::vector<float>& values);
     void clear();
+    // What is drawn: one pixel per column, two pixel rows per cell row,
+    // newest at the top (the widget's own resolution).
+    const Image& history() const { return history_; }
+    // The raw rows as given to addRow(), newest first, when keepRows > 0
+    // (default 0: none kept): for exports at any resolution (export.h).
+    size_t keepRows;
+    const std::deque<std::vector<float> >& rows() const { return rows_; }
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);
 
 private:
     void ensureSize();
+    void ensureTable();
+    void paintRow(int y, const std::vector<float>& values);  // into history_
+    std::deque<std::vector<float> > rows_;
     Image history_;
     std::vector<Rgb> table_;
     Colormap tableMap_;
@@ -400,6 +596,12 @@ public:
     Rgb color;
     // Size in cells this text needs.
     void measure(int& width, int& height) const;
+    BigText& setText(const std::string& s) { text = s; return *this; }
+    Extent preferredSize(int, int) const {
+        int w, h;
+        measure(w, h);
+        return extent(w, h);
+    }
     void draw(Painter& p, const Theme& t, bool focused);
 };
 
@@ -422,6 +624,9 @@ public:
     bool active;     // drawn highlighted (toggle buttons, mode selectors)
     bool brackets;   // "[ label ]" (default) or plain " label "
     std::function<void()> onPress;
+    Button& setLabel(const std::string& s) { label = s; return *this; }
+    Button& setOnPress(std::function<void()> f) { onPress = f; return *this; }
+    Extent preferredSize(int, int) const { return extent(columns(label) + (brackets ? 4 : 2), 1); }
     bool focusable() const { return enabled; }
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);
@@ -433,6 +638,9 @@ public:
     std::string label;
     bool checked;
     std::function<void(bool)> onChange;
+    Toggle& setChecked(bool b) { checked = b; return *this; }
+    Toggle& setOnChange(std::function<void(bool)> f) { onChange = f; return *this; }
+    Extent preferredSize(int, int) const { return extent(columns(label) + 4, 1); }
     bool focusable() const { return enabled; }
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);
@@ -448,6 +656,10 @@ public:
     int selected;
     bool vertical;
     std::function<void(int)> onChange;
+    RadioGroup& setOptions(const std::vector<std::string>& o) { options = o; return *this; }
+    RadioGroup& setSelected(int i) { selected = i; return *this; }
+    RadioGroup& setOnChange(std::function<void(int)> f) { onChange = f; return *this; }
+    Extent preferredSize(int availableWidth, int availableHeight) const;
     bool focusable() const { return enabled; }
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);
@@ -464,8 +676,14 @@ public:
     std::string label;
     double min, max, value, step;
     int labelWidth;  // columns reserved for the label (0 = its length + 1)
-    std::function<std::string(double)> format;  // value text (default %.2g)
+    std::function<std::string(double)> format;  // value text (default %g: 100, 0.75)
     std::function<void(double)> onChange;
+    Slider& setRange(double lo, double hi) { min = lo; max = hi; return *this; }
+    Slider& setValue(double v) { value = v; return *this; }
+    Slider& setStep(double s) { step = s; return *this; }
+    Slider& setFormat(std::function<std::string(double)> f) { format = f; return *this; }
+    Slider& setOnChange(std::function<void(double)> f) { onChange = f; return *this; }
+    Extent preferredSize(int, int) const { return extent(0, 1); }
     bool focusable() const { return enabled; }
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);
@@ -486,6 +704,7 @@ public:
     std::function<void(const std::string&)> onSubmit;  // Enter
     std::function<void()> onCancel;                    // Esc
     std::function<void(const std::string&)> onChange;
+    Extent preferredSize(int, int) const { return extent(0, 1); }
     bool focusable() const { return enabled; }
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);
@@ -527,38 +746,97 @@ class Table : public Widget {
 public:
     Table();
     struct Column {
-        std::string title;
-        int width;  // 0 = share of the remaining width
-        Align align;
+        // Column("Name"), Column("Size", 8, Align::Right), Column("Path", -1).
+        Column(const std::string& title = std::string(), int width = 0, Align align = Align::Left);
+        std::string title;  // header text
+        // Width in cells: > 0 fixed; 0 (default) a share of what the fixed
+        // and fitted columns leave; -1 fit: the widest of the title (plus
+        // room for the sort indicator) and the cells.
+        int width;
+        Align align;        // of the title and the cells (default Left)
+        bool sortable;      // a header click sorts by this column (default true)
+        // Order of two cells for sorting (optional).  Default: numbers by
+        // value when both cells start with a number ("9 MHz" < "10 MHz"),
+        // otherwise text without regard to case; numbers before text.
+        std::function<bool(const std::string& a, const std::string& b)> less;
     };
     std::vector<Column> columns;
     std::vector<std::vector<std::string> > rows;
-    int selected;
-    bool border;
+    int selected;         // selected row (-1 = none)
+    bool border;          // rounded frame with the title (default true)
     std::string title;
-    std::function<void(int)> onSelect;
-    std::function<void(int)> onActivate;
+    std::function<void(int)> onSelect;    // selection moved (row index)
+    std::function<void(int)> onActivate;  // Enter / Space / click on the selected row
+
+    // ---- sorting.  Click a header (or press '<' / '>' to move the sort to
+    // the previous / next column, '/' to reverse it): the rows are sorted
+    // by that column; clicking the sorted column again reverses the order.
+    // The sorted column's header shows ▲ (ascending) or ▼ (descending).
+    // The selection follows its row.  While sortColumn >= 0 the rows are
+    // kept sorted when drawn, so a program may refill `rows` at any time.
+    bool sortable;        // header clicks / keys sort (default true)
+    bool autoSort;        // the table reorders `rows` itself (default true);
+                          // false: only sortColumn / sortAscending change and
+                          // onSort is called (the program sorts, e.g. a query)
+    int sortColumn;       // column the rows are sorted by (-1 = unsorted, default)
+    bool sortAscending;   // true (default) = smallest first
+    std::function<void(int column, bool ascending)> onSort;  // after a sort change
+
     void addColumn(const std::string& title, int width = 0, Align align = Align::Left);
+    // Sorts by `column` (ignored when out of range; -1 = unsorted, rows stay
+    // as they are) and calls onSort.
+    void sortBy(int column, bool ascending = true);
+    // Width of a column (see Column::width); out-of-range columns are ignored.
+    Table& setColumnWidth(int column, int width);
+    Table& setSortable(bool on = true) { sortable = on; return *this; }
+    Table& setOnSort(std::function<void(int, bool)> f) { onSort = f; return *this; }
+    // Where each column is (local cells, on the header row), as drawn.
+    std::vector<Rect> columnRects() const;
+    // Column under a local x (-1 = none, e.g. the gap between columns).
+    int columnAt(int x) const;
+    // Width: the columns' fixed / fitted widths (shared ones: their title);
+    // height: header + every row (+ 2 with the border).
+    Extent preferredSize(int availableWidth, int availableHeight) const;
     bool focusable() const { return enabled; }
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);
 
 private:
+    int fitWidth(size_t column) const;
+    void applySort();
+    bool rowLess(int column, const std::vector<std::string>& a, const std::vector<std::string>& b) const;
     int top_;
 };
 
+// A row of tabs.  ←/→ (or a click) select; with `closable`, every tab
+// shows a × that closes it (also Delete or Ctrl+W on the selected tab).
 class Tabs : public Widget {
 public:
-    Tabs() : selected(0) {}
-    std::vector<std::string> tabs;
-    int selected;
-    std::function<void(int)> onChange;
+    Tabs() : selected(0), closable(false), removeOnClose(true) {}
+    std::vector<std::string> tabs;  // the names
+    int selected;                   // index of the selected tab
+    bool closable;                  // a × on every tab (default false)
+    // When a tab is closed: true (default) = it is removed from `tabs`
+    // (the selection stays on the same tab, or its neighbour) before
+    // onClose; false = only onClose is called (the program removes it).
+    bool removeOnClose;
+    std::function<void(int)> onChange;  // selected tab changed
+    std::function<void(int)> onClose;   // tab `index` was closed (× / Delete / Ctrl+W)
+    Tabs& setClosable(bool on = true) { closable = on; return *this; }
+    Tabs& setOnClose(std::function<void(int)> f) { onClose = f; return *this; }
+    // Closes tab `index` as if its × was clicked (ignored when out of range).
+    void close(int index);
+    // Every tab padded, one row (two when a line under the tabs is wanted:
+    // give it a height of 2).
+    Extent preferredSize(int availableWidth, int availableHeight) const;
     bool focusable() const { return enabled; }
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);
 
 private:
     int tabAt(int x) const;
+    int closeAt(int x) const;              // tab whose × is at x (-1 = none)
+    int tabWidth(size_t i, int pad) const;
     int padding() const;  // 1, or 0 when the padded names do not fit
 };
 
