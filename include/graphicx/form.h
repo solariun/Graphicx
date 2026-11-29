@@ -95,6 +95,17 @@ public:
     // A section title across the form ("── Title ───"), with an empty row
     // above it unless it is first.  Empty title = a plain line.
     Form& separator(const std::string& title = std::string());
+    // A collapsible section: a title row with ▼ (open) or ▶ (closed); a
+    // click on it folds or unfolds every field up to the next separator or
+    // section.  Closed fields take no rows and no focus.
+    //     form.section("Source").check(...)...section("Radio", false)...
+    Form& section(const std::string& title, bool open = true);
+    // Open or close a section by its title (false if there is none); and
+    // whether it is open.
+    bool setSectionOpen(const std::string& title, bool open);
+    bool sectionOpen(const std::string& title) const;
+    // Called when a click opened or closed a section.
+    std::function<void(const std::string& title, bool open)> onSectionToggle;
     // Help text under the fields' column, word-wrapped, dim.
     Form& note(const std::string& text);
     // Any widget (owned by the program), `height` rows, in the field column
@@ -162,6 +173,8 @@ private:
         std::function<void()> pull;    // variable -> widget
         bool fullWidth;                // Custom_ without label
         int fit;                       // field width wanted (0 = all)
+        bool section;                  // Separator_: collapsible (section())
+        bool open;                     // ... and open
         Rect area;                     // laid out: content cells (before scroll)
     };
     Form(const Form&);

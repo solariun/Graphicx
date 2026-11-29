@@ -491,6 +491,53 @@ void testTabs() {
 
 }  // namespace
 
+void testFormSections() {
+    App app;
+    bool agc = false, bias = false, stereo = true;
+    int rate = 1;
+    std::vector<std::string> rates;
+    rates.push_back("1.024 MS/s");
+    rates.push_back("2.048 MS/s");
+    Form form;
+    int toggles = 0;
+    std::string lastTitle;
+    form.section("Source")
+        .choice("Sample rate", rates, &rate)
+        .check("RTL AGC", &agc)
+        .check("Bias T", &bias)
+        .section("Radio", false)
+        .check("Stereo", &stereo);
+    form.onSectionToggle = [&](const std::string& title, bool) {
+        ++toggles;
+        lastTitle = title;
+    };
+    form.bounds = rect(0, 0, 40, 12);
+    app.add(form);
+    TestScreen screen(app, 40, 12);
+    check(screen.contains("\xE2\x96\xBC Source") && screen.contains("\xE2\x96\xB6 Radio"), "section: open shows \xE2\x96\xBC, closed \xE2\x96\xB6");
+    check(screen.contains("RTL AGC") && !screen.contains("Stereo"), "section: a closed section's fields are not shown");
+    check(form.widget("Stereo") && form.widget("Stereo")->bounds.empty(), "section: a closed field takes no room (empty bounds)");
+    const int openHeight = form.contentHeight(40);
+    check(screen.clickText("Radio") && form.sectionOpen("Radio") && screen.contains("Stereo") && toggles == 1 && lastTitle == "Radio",
+          "section: a click on its title opens it (onSectionToggle)");
+    check(form.contentHeight(40) == openHeight + 1, "section: opening adds its rows");
+    check(screen.clickText("Source") && !form.sectionOpen("Source") && !screen.contains("RTL AGC") && screen.contains("Stereo"),
+          "section: a click closes it again; the next section moves up");
+    // Keys never reach a closed field.
+    form.focusField("Stereo");
+    for (int i = 0; i < 6; ++i) {
+        screen.key(terminal::KeyTab);
+        check(form.focusedWidget() != form.widget("RTL AGC") && form.focusedWidget() != form.widget("Bias T"),
+              "section: Tab skips the fields of a closed section");
+    }
+    check(form.setSectionOpen("Source", true) && form.sectionOpen("Source") && !form.setSectionOpen("Nope", true),
+          "section: setSectionOpen by title (false for an unknown one)");
+    screen.frame();
+    check(screen.contains("RTL AGC"), "section: opened by the program, shown again");
+    form.separator("Plain");
+    check(!form.sectionOpen("Plain") && !form.setSectionOpen("Plain", false), "section: a plain separator is not a section");
+}
+
 int main() {
     testDropdown();
     testSpinBox();
@@ -498,6 +545,7 @@ int main() {
     testTreeView();
     testKeyValue();
     testForm();
+    testFormSections();
     testTable();
     testTabs();
     std::printf("%d checks, %d failures\n", checks, failures);

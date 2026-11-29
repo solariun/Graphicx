@@ -2185,6 +2185,9 @@ area.
 | `Form& choice(const std::string& label, const std::vector<std::string>& options, int* value)` | a `Dropdown` bound to the index |
 | `Form& button(const std::string& label, std::function<void()> onPress)` | a `Button`; consecutive buttons share a row |
 | `Form& separator(const std::string& title = "")` | a section title line (empty row above unless first); empty = a plain line |
+| `Form& section(const std::string& title, bool open = true)` | a collapsible section: `▼ title` / `▶ title`; a click on it folds or unfolds the fields up to the next separator or section (closed fields take no rows and no focus) |
+| `bool setSectionOpen(title, open)` / `bool sectionOpen(title) const` | open or close a section by its title / whether it is open |
+| `std::function<void(const std::string& title, bool open)> onSectionToggle` | a click opened or closed a section |
 | `Form& note(const std::string& text)` | dim wrapped help text under the field column |
 | `Form& add(const std::string& label, Widget& widget, int height = 1)` | a program-owned widget, `height` rows, in the field column (whole width when label is empty); gets keys first, ↑/↓ included; do not also add it to the App |
 | `void clear()` | removes every field (deleting the widgets the form made); safe from a field's own callback (deleted when the form's event handling returns) |

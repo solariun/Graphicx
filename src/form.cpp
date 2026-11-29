@@ -106,6 +106,8 @@ Form::Field& Form::addField(Kind kind, const std::string& label) {
     f.height = 1;
     f.fullWidth = false;
     f.fit = 0;
+    f.section = false;
+    f.open = true;
     f.area = rect(0, 0, 0, 0);
     fields_.push_back(f);
     return fields_.back();
@@ -261,6 +263,28 @@ Form& Form::separator(const std::string& title) {
     return *this;
 }
 
+Form& Form::section(const std::string& title, bool open) {
+    separator(title);
+    fields_.back().section = true;
+    fields_.back().open = open;
+    return *this;
+}
+
+bool Form::setSectionOpen(const std::string& title, bool open) {
+    for (size_t i = 0; i < fields_.size(); ++i)
+        if (fields_[i].kind == Separator_ && fields_[i].section && fields_[i].text == title) {
+            fields_[i].open = open;
+            return true;
+        }
+    return false;
+}
+
+bool Form::sectionOpen(const std::string& title) const {
+    for (size_t i = 0; i < fields_.size(); ++i)
+        if (fields_[i].kind == Separator_ && fields_[i].section && fields_[i].text == title) return fields_[i].open;
+    return false;
+}
+
 Form& Form::note(const std::string& text) {
     Field& f = addField(Note_, std::string());
     f.text = text;
@@ -320,10 +344,13 @@ int Form::layoutFields(int width) const {
     const int avail = std::max(0, width - lw);
     int y = 0;
     bool any = false;
+    bool hidden = false;  // inside a closed section
     for (size_t i = 0; i < fields_.size(); ++i) {
         Field& f = fields_[i];
         f.area = rect(0, 0, 0, 0);
         int h = f.height;
+        if (f.kind == Separator_) hidden = f.section && !f.open;
+        else if (hidden) continue;
         switch (f.kind) {
             case Field_:
             case Custom_: {
@@ -570,7 +597,8 @@ void Form::draw(Painter& p, const Theme& t, bool focused) {
         if (f.kind == Separator_) {
             int ly = y + f.area.height - 1;
             content.hline(0, ly, viewWidth_, t.border);
-            if (!f.text.empty()) content.text(2, ly, " " + f.text + " ", t.accent, Bold);
+            if (f.section) content.text(1, ly, std::string(f.open ? " \xE2\x96\xBC " : " \xE2\x96\xB6 ") + f.text + " ", t.accent, Bold);
+            else if (!f.text.empty()) content.text(2, ly, " " + f.text + " ", t.accent, Bold);
             continue;
         }
         if (f.kind == Note_) {
@@ -652,6 +680,20 @@ bool Form::handle(const Event& e) {
                 capture_ = child;
                 child->handle(local);
                 return true;
+            }
+            // A click on a section's title row opens or closes it.
+            for (size_t i = 0; i < fields_.size(); ++i) {
+                Field& s = fields_[i];
+                if (s.kind != Separator_ || !s.section || s.area.empty()) continue;
+                if (e.y == s.area.bottom() - 1 - scroll_) {
+                    s.open = !s.open;
+                    const std::string title = s.text;  // (copies: the callback may change the form)
+                    const bool open = s.open;
+                    place();
+                    std::function<void(const std::string&, bool)> cb = onSectionToggle;
+                    if (cb) cb(title, open);
+                    return true;
+                }
             }
             // A click on a label focuses its field.
             for (size_t i = 0; i < fields_.size(); ++i) {

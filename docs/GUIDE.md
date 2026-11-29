@@ -294,6 +294,7 @@ Each line adds one field:
 | `check(label, &bool)` | a check box | `bool` |
 | `slider(label, min, max, &double, step)` | a slider | `double` (or `int`) |
 | `separator(title)` | a section title | |
+| `section(title, open)` | a collapsible section (▼ / ▶, a click folds it) | `form.section("Advanced", false)` |
 | `note(text)` | a dim help text | |
 | `button(label, function)` | a button (buttons in a row share one line) | |
 
