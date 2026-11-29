@@ -570,7 +570,10 @@ void BarChart::draw(Painter& p, const Theme& t, bool) {
 // -------------------------------------------------------------------- Plot --
 
 Plot::Plot()
-    : xMin(0),
+    : spansAtBottom(false),
+      style(Style::AsSeries),
+      markerLabelsAtBottom(false),
+      xMin(0),
       xMax(1),
       yMin(0),
       yMax(0),
@@ -604,6 +607,16 @@ int Plot::columnOf(double x) const {
     // NaN (or a NaN range) gives a column left of the area: not drawn.
     return Rect::addClamped(a.x, toColumn(std::floor((x - xMin) / (xMax - xMin) * a.width), -1));
 }
+
+namespace {
+
+// Relative luminance (0 dark .. 1 light) of a colour, for a readable ink.
+double luminance(Rgb c) {
+    const double kR = 0.2126, kG = 0.7152, kB = 0.0722, kFull = 255.0;
+    return (kR * c.r + kG * c.g + kB * c.b) / kFull;
+}
+
+}  // namespace
 
 void Plot::draw(Painter& p, const Theme& t, bool) {
     Rect a = plotArea();
@@ -689,7 +702,8 @@ void Plot::draw(Painter& p, const Theme& t, bool) {
             double f = (v - lo) / (hi - lo);
             f = std::max(0.0, std::min(1.0, f));
             int y = dh - 1 - static_cast<int>(f * (dh - 1) + 0.5);
-            if (se.fill) dots.column(dx, y, dh - 1, lerp(t.background, color, 0.35));
+            const bool filled = style == Style::Filled || (style == Style::AsSeries && se.fill);
+            if (filled) dots.column(dx, y, dh - 1, lerp(t.background, color, 0.35));
             if (prevY >= 0) dots.line(dx - 1, prevY, dx, y, color);
             else dots.set(dx, y, color);
             prevY = y;
@@ -697,6 +711,30 @@ void Plot::draw(Painter& p, const Theme& t, bool) {
     }
     Painter area = p.sub(a);
     dots.paint(area);
+
+    // Spans: a strip of coloured stretches with their labels.
+    if (!spans.empty()) {
+        const int y = spansAtBottom ? a.bottom() - 1 : a.y;
+        for (size_t s = 0; s < spans.size(); ++s) {
+            const Span& sp = spans[s];
+            const double lo = std::min(sp.x0, sp.x1), hi = std::max(sp.x0, sp.x1);
+            if (!(hi >= xMin && lo <= xMax)) continue;
+            const int c0 = std::max(a.x, columnOf(std::max(lo, xMin)));
+            const int c1 = std::min(a.right() - 1, columnOf(std::min(hi, xMax)));
+            if (c1 < c0) continue;
+            const Rgb ink = luminance(sp.color) > 0.5 ? rgb(0, 0, 0) : rgb(255, 255, 255);
+            for (int x = c0; x <= c1; ++x) p.put(x, y, 0x20, ink, sp.color);
+            const int w = c1 - c0 + 1;
+            const int lw = columns(sp.label);
+            if (!sp.label.empty() && lw <= w) p.text(c0 + (w - lw) / 2, y, sp.label, ink, sp.color);
+        }
+    }
+
+    // Marker labels: the top row (or the bottom), one row inwards when the
+    // spans' strip is on that edge.
+    const bool stripTop = !spans.empty() && !spansAtBottom, stripBottom = !spans.empty() && spansAtBottom;
+    const int labelRow = markerLabelsAtBottom ? a.bottom() - 1 - (stripBottom && a.height > 1 ? 1 : 0)
+                                              : a.y + (stripTop && a.height > 1 ? 1 : 0);
 
     // Markers on top.
     for (size_t m = 0; m < markers.size(); ++m) {
@@ -710,7 +748,7 @@ void Plot::draw(Painter& p, const Theme& t, bool) {
         if (!markers[m].label.empty()) {
             int lw = columns(markers[m].label);
             int lx = std::min(std::max(a.x, x - lw / 2), a.right() - lw);
-            p.text(lx, a.y, markers[m].label, t.accentText, markers[m].color, Bold);
+            p.text(lx, labelRow, markers[m].label, t.accentText, markers[m].color, Bold);
         }
     }
 

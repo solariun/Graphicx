@@ -90,7 +90,8 @@ public:
     Form& check(const std::string& label, bool* value);
     // One of `options` (a Dropdown) bound to the index *value.
     Form& choice(const std::string& label, const std::vector<std::string>& options, int* value);
-    // A button.  Consecutive buttons share one row: [ Save ] [ Cancel ].
+    // A button.  Consecutive buttons share one row: [ Save ] [ Cancel ];
+    // those that do not fit wrap onto the next row.
     Form& button(const std::string& label, std::function<void()> onPress);
     // A section title across the form ("── Title ───"), with an empty row
     // above it unless it is first.  Empty title = a plain line.
@@ -186,6 +187,7 @@ private:
     void changed(const std::string& label);
     int labelColumns() const;
     int layoutFields(int width) const;  // sets areas; returns height
+    int buttonRows(const Field& f, int avail) const;  // a run of buttons, wrapped
     void place();                       // bounds of every child (screen cells)
     void adopt();                       // gives the children the App
     std::vector<Widget*> focusOrder() const;

@@ -501,9 +501,28 @@ public:
         Rgb color;
         BandArea(double from = 0, double to = 0, Rgb c = rgb(64, 64, 64)) : x0(from), x1(to), color(c) {}
     };
+    struct Span {                // a labelled stretch of x, drawn in one strip row
+        double x0, x1;
+        Rgb color;
+        std::string label;       // centred in the span when it fits
+        Span(double from = 0, double to = 0, Rgb c = rgb(64, 64, 64), const std::string& text = std::string())
+            : x0(from), x1(to), color(c), label(text) {}
+    };
     std::vector<Series> series;
     std::vector<Marker> markers;
     std::vector<BandArea> bands;
+    // Spans: one row at the top of the plot area (or the bottom), each its
+    // colour, its label in a readable text colour; later spans over earlier
+    // ones (a band plan along a spectrum).
+    std::vector<Span> spans;
+    bool spansAtBottom;
+    // How the series are drawn: as each Series says (its fill), or all as a
+    // thin dotted line, or all filled down to the bottom.
+    enum class Style { AsSeries, Line, Filled };
+    Style style;
+    // Marker labels on the bottom row instead of the top one.  When labels
+    // and spans would share a row, the labels move one row inwards.
+    bool markerLabelsAtBottom;
     double xMin, xMax, yMin, yMax;  // yMin == yMax: automatic y range
     bool showAxes, showGrid;
     int xTicks, yTicks;             // grid divisions

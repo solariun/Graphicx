@@ -457,6 +457,65 @@ void testWidgets() {
     CHECK(plot.columnOf(50) > plot.plotArea().x && plot.columnOf(50) < plot.plotArea().right());
     CHECK(std::fabs(plot.xAt(plot.columnOf(50)) - 50) < 100.0 / plot.plotArea().width + 1e-9);
 
+    // Plot::Style: Line never fills below the trace, Filled always does,
+    // AsSeries follows each Series' fill.
+    {
+        Plot sp;
+        sp.showAxes = sp.showGrid = false;
+        sp.bounds = rect(0, 0, 20, 6);
+        sp.xMin = 0;
+        sp.xMax = 1;
+        sp.yMin = 0;
+        sp.yMax = 1;
+        Plot::Series flat(std::vector<double>(40, 0.8), kRed, true);
+        sp.series.push_back(flat);
+        int filledCells[3] = {0, 0, 0};
+        const Plot::Style styles[3] = {Plot::Style::AsSeries, Plot::Style::Line, Plot::Style::Filled};
+        for (int k = 0; k < 3; ++k) {
+            sp.style = styles[k];
+            if (k == 2) sp.series[0].fill = false;  // Filled wins over the series
+            Surface ss(20, 6, kBlack);
+            Painter sp2(ss);
+            sp.draw(sp2, app.theme(), false);
+            for (int x = 0; x < 20; ++x) filledCells[k] += ss.at(x, 5).ch >= 0x2800 && ss.at(x, 5).ch <= 0x28FF;
+        }
+        CHECK(filledCells[0] == 20);  // AsSeries + fill: the bottom row filled
+        CHECK(filledCells[1] == 0);   // Line: nothing below the trace
+        CHECK(filledCells[2] == 20);  // Filled: filled although the series says not
+    }
+
+    // Plot::spans: a strip with labels at the top (or bottom); marker
+    // labels move one row inwards when they would share its row.
+    {
+        Plot sp;
+        sp.showAxes = sp.showGrid = false;
+        sp.bounds = rect(0, 0, 40, 6);
+        sp.xMin = 0;
+        sp.xMax = 40;
+        sp.spans.push_back(Plot::Span(0, 20, gfx::rgb(255, 255, 255), "40m"));
+        sp.spans.push_back(Plot::Span(20, 40, gfx::rgb(0, 0, 160), "a label much too long for its span"));
+        sp.spans.push_back(Plot::Span(100, 200, kRed, "off"));  // out of view: nothing
+        sp.markers.push_back(Plot::Marker(30, kRed, "M"));
+        Surface ss(40, 6, kBlack);
+        Painter p2(ss);
+        sp.draw(p2, app.theme(), false);
+        std::string top;
+        for (int x = 0; x < 40; ++x) top += static_cast<char>(ss.at(x, 0).ch < 128 ? ss.at(x, 0).ch : '?');
+        CHECK(top.find("40m") != std::string::npos && top.find("much") == std::string::npos);
+        CHECK(ss.at(top.find("40m"), 0).fg == gfx::rgb(0, 0, 0));       // dark ink on a light span
+        CHECK(ss.at(30, 0).bg == gfx::rgb(0, 0, 160) || ss.at(30, 0).ch == 0x2502);  // the second span (a marker line may cross)
+        CHECK(ss.at(30, 1).ch == 'M');                                    // the marker's label one row down
+        CHECK(ss.at(30, 0).fg != kRed || ss.at(30, 0).ch != 'M');
+        sp.spansAtBottom = true;
+        sp.markerLabelsAtBottom = true;
+        Surface sb(40, 6, kBlack);
+        Painter p3(sb);
+        sp.draw(p3, app.theme(), false);
+        std::string bottom;
+        for (int x = 0; x < 40; ++x) bottom += static_cast<char>(sb.at(x, 5).ch < 128 ? sb.at(x, 5).ch : '?');
+        CHECK(bottom.find("40m") != std::string::npos && sb.at(30, 4).ch == 'M');
+    }
+
     Waterfall wf;
     wf.bounds = rect(0, 0, 10, 3);
     wf.low = 0;

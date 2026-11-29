@@ -491,6 +491,35 @@ void testTabs() {
 
 }  // namespace
 
+// Buttons that do not fit one row wrap onto the next (never cut off).
+void testFormButtonWrap() {
+    App app;
+    Form form;
+    int pressed = 0;
+    form.button("Add here", [&]() { ++pressed; })
+        .button("Edit", [&]() { ++pressed; })
+        .button("Remove", [&]() { ++pressed; })
+        .button("Import", [&]() { ++pressed; });
+    form.bounds = rect(0, 0, 20, 8);
+    app.add(form);
+    TestScreen screen(app, 20, 8);
+    const Widget* add = form.widget("Add here");
+    const Widget* remove = form.widget("Remove");
+    const Widget* import = form.widget("Import");
+    check(add && remove && import && add->bounds.y == 0 && remove->bounds.y > add->bounds.y && import->bounds.y > add->bounds.y,
+          "form: a run of buttons wider than the form wraps onto new rows");
+    bool whole = true;
+    const char* labels[] = {"Add here", "Edit", "Remove", "Import"};
+    for (int i = 0; i < 4; ++i) {
+        const Widget* w = form.widget(labels[i]);
+        whole = whole && w && w->bounds.width == w->preferredSize(20, 1).width && w->bounds.right() <= 20;
+    }
+    check(whole, "form: every wrapped button keeps its full width inside the form");
+    check(form.contentHeight(20) >= 3 && form.contentHeight(80) == 1, "form: the height counts the wrapped rows (one row when wide)");
+    check(screen.contains("[ Remove ]") && screen.contains("[ Import ]"), "form: the wrapped buttons are drawn whole");
+    check(screen.clickText("Import") && pressed == 1, "form: a wrapped button still answers a click");
+}
+
 void testFormSections() {
     App app;
     bool agc = false, bias = false, stereo = true;
@@ -545,6 +574,7 @@ int main() {
     testTreeView();
     testKeyValue();
     testForm();
+    testFormButtonWrap();
     testFormSections();
     testTable();
     testTabs();

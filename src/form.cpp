@@ -369,7 +369,8 @@ int Form::layoutFields(int width) const {
                 bool anyShown = false;
                 for (size_t b = 0; b < f.widgets.size(); ++b) anyShown = anyShown || shown(f.widgets[b]);
                 if (!anyShown) continue;
-                f.area = rect(lw, y, avail, 1);
+                h = buttonRows(f, avail);
+                f.area = rect(lw, y, avail, h);
                 break;
             }
             case Separator_:
@@ -389,6 +390,21 @@ int Form::layoutFields(int width) const {
 
 int Form::contentHeight(int width) const { return layoutFields(width); }
 
+// Rows a run of buttons takes in `avail` columns (they wrap, as place() lays them).
+int Form::buttonRows(const Field& f, int avail) const {
+    int rows = 1, used = 0;
+    for (size_t b = 0; b < f.widgets.size(); ++b) {
+        if (!shown(f.widgets[b])) continue;
+        const int w = f.widgets[b]->preferredSize(avail, 1).width;
+        if (used > 0 && used + 1 + w > avail) {
+            ++rows;
+            used = 0;
+        }
+        used += (used > 0 ? 1 : 0) + w;
+    }
+    return rows;
+}
+
 void Form::place() {
     const int W = bounds.width, H = bounds.height;
     int h = layoutFields(W);
@@ -400,15 +416,21 @@ void Form::place() {
         Field& f = fields_[i];
         const int x0 = bounds.x + f.area.x, y0 = bounds.y + f.area.y - scroll_;
         if (f.kind == Buttons_) {
-            int x = x0;
+            // Left to right; a button that does not fit starts the next row.
+            int x = x0, y = y0;
             for (size_t b = 0; b < f.widgets.size(); ++b) {
                 Widget* w = f.widgets[b];
                 if (!shown(w) || f.area.empty()) {
                     w->bounds = rect(0, 0, 0, 0);
                     continue;
                 }
-                int bw = std::min(w->preferredSize(f.area.width, 1).width, bounds.x + f.area.right() - x);
-                w->bounds = rect(x, y0, std::max(0, bw), 1);
+                const int want = w->preferredSize(f.area.width, 1).width;
+                if (x > x0 && x + want > bounds.x + f.area.right()) {
+                    x = x0;
+                    ++y;
+                }
+                int bw = std::min(want, bounds.x + f.area.right() - x);
+                w->bounds = rect(x, y, std::max(0, bw), 1);
                 x += bw + 1;
             }
         } else if (f.kind == Field_ || f.kind == Custom_) {
