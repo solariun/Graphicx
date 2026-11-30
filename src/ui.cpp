@@ -673,7 +673,19 @@ void DotCanvas::paint(Painter& p, int x, int y, std::uint8_t attrs) const {
 
 // ----------------------------------------------------------------- Display --
 
-Display::Display(ColorMode mode) : mode_(mode), width_(0), height_(0), cursorVisible_(false), cursorX_(0), cursorY_(0) {}
+Display::Display(ColorMode mode)
+    : mode_(mode), width_(0), height_(0), cursorVisible_(false), cursorX_(0), cursorY_(0), originX_(0), originY_(0),
+      synchronized_(true) {}
+
+void Display::setOrigin(int x, int y) {
+    const int kMaxOrigin = 65535;  // (a terminal is never that big; keeps the row/column numbers in range)
+    x = std::max(0, std::min(kMaxOrigin, x));
+    y = std::max(0, std::min(kMaxOrigin, y));
+    if (x == originX_ && y == originY_) return;
+    originX_ = x;
+    originY_ = y;
+    invalidate();
+}
 
 void Display::setColorMode(ColorMode mode) {
     if (mode != mode_) invalidate();
@@ -718,7 +730,7 @@ void Display::render(const Surface& s, std::string& out) {
         shown_.assign(static_cast<size_t>(width_) * height_, Cell());
         valid_.assign(static_cast<size_t>(width_) * height_, false);
     }
-    out += "\x1b[?2026h";
+    if (synchronized_) out += "\x1b[?2026h";
     bool haveStyle = false;
     Cell style = Cell();
     int curX = -1, curY = -1;
@@ -731,9 +743,9 @@ void Display::render(const Surface& s, std::string& out) {
             valid_[i] = true;
             if (x != curX || y != curY) {
                 out += "\x1b[";
-                appendInt(out, static_cast<unsigned>(y + 1));
+                appendInt(out, static_cast<unsigned>(originY_ + y + 1));
                 out.push_back(';');
-                appendInt(out, static_cast<unsigned>(x + 1));
+                appendInt(out, static_cast<unsigned>(originX_ + x + 1));
                 out.push_back('H');
             }
             // A space shows no foreground: keep whatever color is current.
@@ -777,14 +789,14 @@ void Display::render(const Surface& s, std::string& out) {
     out += "\x1b[0m";
     if (cursorVisible_ && cursorX_ >= 0 && cursorY_ >= 0 && cursorX_ < width_ && cursorY_ < height_) {
         out += "\x1b[";
-        appendInt(out, static_cast<unsigned>(cursorY_ + 1));
+        appendInt(out, static_cast<unsigned>(originY_ + cursorY_ + 1));
         out.push_back(';');
-        appendInt(out, static_cast<unsigned>(cursorX_ + 1));
+        appendInt(out, static_cast<unsigned>(originX_ + cursorX_ + 1));
         out += "H\x1b[?25h";
     } else {
         out += "\x1b[?25l";
     }
-    out += "\x1b[?2026l";
+    if (synchronized_) out += "\x1b[?2026l";
 }
 
 // ------------------------------------------------------------------ layout --

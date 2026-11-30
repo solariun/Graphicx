@@ -279,6 +279,24 @@ void testDisplay() {
     out.clear();
     d256.render(s, out);
     CHECK(out.find("38;5;196") != std::string::npos);
+    // setOrigin: the same surface drawn from column 11, row 6 (1-based);
+    // setSynchronized(false): no ?2026 wrapper.
+    gfx::ui::Display placed(gfx::ColorMode::TrueColor);
+    placed.setOrigin(10, 5);
+    placed.setSynchronized(false);
+    out.clear();
+    placed.render(s, out);
+    CHECK(out.find("\x1b[6;11H") != std::string::npos && out.find("\x1b[1;1H") == std::string::npos);
+    CHECK(out.find("\x1b[7;11H") != std::string::npos && out.find('z') != std::string::npos);  // the second row starts at row 7, column 11
+    CHECK(out.find("2026") == std::string::npos);
+    out.clear();
+    placed.setOrigin(10, 5);  // unchanged: nothing to redraw
+    placed.render(s, out);
+    CHECK(out.find("ab") == std::string::npos);
+    placed.setOrigin(0, 0);  // moved: everything again, at the corner
+    out.clear();
+    placed.render(s, out);
+    CHECK(out.find("\x1b[1;1H") != std::string::npos && out.find("ab") != std::string::npos);
 }
 
 void testLayout() {

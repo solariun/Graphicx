@@ -300,6 +300,13 @@ public:
     void render(const Surface& surface, std::string& out);
     // Forget what the terminal shows (after it was cleared or overwritten).
     void invalidate();
+    // Where the surface's top-left cell goes on the terminal (0-based column,
+    // row; default 0, 0): a picture placed inside another program's screen.
+    // A change redraws everything.
+    void setOrigin(int x, int y);
+    // Wrap each render() in synchronized output (?2026h ... ?2026l, default
+    // true); false for a program that wraps its whole frame itself.
+    void setSynchronized(bool on) { synchronized_ = on; }
 
     // Cursor after the frame: hidden (default) or shown at (x, y), 0-based
     // (text input fields).
@@ -317,6 +324,8 @@ private:
     std::vector<bool> valid_;
     bool cursorVisible_;
     int cursorX_, cursorY_;
+    int originX_, originY_;
+    bool synchronized_;
 };
 
 // ---------------------------------------------------------------- layout --

@@ -740,8 +740,10 @@ session.write(out);
 | `explicit Display(ColorMode mode = ColorMode::TrueColor)` | a display |
 | `void setColorMode(ColorMode mode)` | truecolor or nearest xterm-256 colour; a change repaints everything |
 | `ColorMode colorMode() const` | the mode |
-| `void render(const Surface& surface, std::string& out)` | appends the update (from row 1, column 1): changed cells only (all on the first call, after a size change or `invalidate()`), in synchronized output; every code point filtered through `safeCodePoint()`; after a character of uncertain width the cursor is moved explicitly |
+| `void render(const Surface& surface, std::string& out)` | appends the update (from the origin, row 1, column 1 by default): changed cells only (all on the first call, after a size change or `invalidate()`), in synchronized output; every code point filtered through `safeCodePoint()`; after a character of uncertain width the cursor is moved explicitly |
 | `void invalidate()` | forget what the terminal shows |
+| `void setOrigin(int x, int y)` | where the surface's top-left cell goes on the terminal (0-based column, row; default 0, 0): a picture inside another program's screen; a change redraws everything |
+| `void setSynchronized(bool on)` | wrap each `render()` in `?2026h` … `?2026l` (default true); false for a program that wraps its whole frame itself |
 | `void hideCursor()` | no cursor after the frame (default) |
 | `void showCursor(int x, int y)` | cursor shown at (x, y), 0-based, after the frame |
 
