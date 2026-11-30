@@ -1,3 +1,13 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logos/graphicx-logo-on-dark.svg">
+    <img alt="Graphicx" src="logos/graphicx-logo-on-light.svg" width="440">
+  </picture>
+</p>
+
+<p align="center"><b>Pictures, video and complete user interfaces in any text terminal.</b><br>
+C++11 · zero dependencies · MIT · Linux &amp; macOS</p>
+
 # Graphicx
 
 Draw pictures, animations, video **and complete user interfaces** in a text
@@ -503,10 +513,58 @@ src/                          implementations (font_data.h: the bitmap fonts)
 tools/                        gfx-convert, gfx-play
 examples/                     ui-* (interfaces), gfx-* (pictures), and the originals
 docs/                         GUIDE, GRAPHICS, COOKBOOK, ADVANCED, REFERENCE
+logos/                        the logo set (see "Logo" below)
 tests/                        test_graphicx, test_ui, test_core, test_views,
                               test_controls, test_export, test_security (make test)
 third_party/stb_image.h       image decoder (public domain / MIT, by Sean Barrett)
 ```
+
+## Logo
+
+![The Graphicx logo set](logos/graphicx-logo-sheet.png)
+
+The name, with the mark on its right: one terminal character cell holding
+2 x 4 pixels in eight colors, which is what Graphicx does: pictures inside text
+cells. Everything is in [`logos/`](logos); every SVG is outlined (no font
+needed), every PNG is rendered from its SVG.
+
+| File | Use it for |
+|------|------------|
+| `graphicx-logo-on-dark.svg` / `.png` | the logo on dark backgrounds (light text) |
+| `graphicx-logo-on-light.svg` / `.png` | the logo on light backgrounds (dark text) |
+| `graphicx-logo-mono-white.svg` / `-mono-black` | one-color printing, or over photos and gradients |
+| `graphicx-stacked-on-dark.svg` / `-on-light` | square-ish spaces: the mark above the name |
+| `graphicx-mark.svg` / `.png` | the mark alone, transparent |
+| `graphicx-icon-dark.svg` / `-light` (1024 px PNG) | avatars and app icons: the mark on a rounded tile |
+| `favicon.svg`, `favicon-32.png`, `favicon-64.png` | web pages |
+| `graphicx-banner-dark.png` / `-light` (1280 x 640) | GitHub's social preview, posts and slides |
+| `graphicx-logo.ans` | the logo drawn by Graphicx itself in truecolor half blocks: `cat logos/graphicx-logo.ans` |
+| `graphicx-logo.txt` | the same in plain ASCII (any terminal, e-mail, source comments) |
+| `graphicx-logo-sheet.png` | every option and the palette on one page |
+
+**Rules:** keep the mark's order, proportions and colors; keep clear space of
+one mark column around the logo; use the mono versions only where color is not
+possible. **Colors:** `#FFB000` `#FF7A1A` `#FF4D6D` `#E040A0` `#8B5CF6`
+`#3B82F6` `#06B6D4` `#10E0B0`; text `#F4F1EA` on dark, `#121216` on light;
+background `#0E0E12` / `#F7F5F0`. The name is set in
+[Inter Display](https://rsms.me/inter/) SemiBold (SIL Open Font License 1.1),
+converted to outlines; the font itself is not part of this repository.
+
+```
+                                              :--.        :-.                          -==-.===.
+                                              =@@:       :%@*                          +**+:+++:
+       ..:...... ... ...  .:::.   .... .::.   =@@:..:..   .:.    .::..  ....   ....    :--:.---.
+     .*%@%%%*@@- %@*#@@.-#%%#%%#- -@@*%%%@%*: =@@+%%@@%=  %@* .=#@%%%%+..*@%: .*@#:    =++=:===:
+    .#@#:  .*@@- %@%-...**-. .*@%.-@@#:  :#@%.=@@+. .+@@- %@*.#@%:. .*%#. =%%=#@+.     :--:.:-:.
+    -@@=    :@@- %@+   .-+*###%@@.-@@:    -@@-=@@:   -@@- %@*:@@=          :%@@=       -===:===:
+    .%@*.  .=@@- %@+   =@@=:. +@@.-@@+   .+@%:=@@:   -@@- %@*.%@*.   -++. :#@*%%=.     :--:.---.
+     -%@%**##@@- %@+   -%@*==*%@@.-@@%#++#@%= =@@:   -@@- %@* :#@#++*@%=.=%%= :%@*.    -==-:+++:
+     ..-===:-@@- ==-    .-=+=::==.-@@-:=+=-.  :==.   .==: ==-  .:=++=-. :==:   .==-    -==-.+++.
+     =%%+=-+%@*.                  -@@-
+      .=+**+=:.                   :++:
+```
+
+(`logos/graphicx-logo.txt`, made with `gfx-convert -s ascii -w 100`.)
 
 ## Contributing
 

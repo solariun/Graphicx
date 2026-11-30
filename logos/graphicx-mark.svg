@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Graphicx">
+  <title>Graphicx</title>
+  <g>
+    <rect x="161.26" y="56.00" width="84.21" height="84.21" rx="18.53" fill="#FFB000"/>
+    <rect x="266.53" y="56.00" width="84.21" height="84.21" rx="18.53" fill="#FF7A1A"/>
+    <rect x="161.26" y="161.26" width="84.21" height="84.21" rx="18.53" fill="#FF4D6D"/>
+    <rect x="266.53" y="161.26" width="84.21" height="84.21" rx="18.53" fill="#E040A0"/>
+    <rect x="161.26" y="266.53" width="84.21" height="84.21" rx="18.53" fill="#8B5CF6"/>
+    <rect x="266.53" y="266.53" width="84.21" height="84.21" rx="18.53" fill="#3B82F6"/>
+    <rect x="161.26" y="371.79" width="84.21" height="84.21" rx="18.53" fill="#06B6D4"/>
+    <rect x="266.53" y="371.79" width="84.21" height="84.21" rx="18.53" fill="#10E0B0"/>
+  </g>
+</svg>
