@@ -3,6 +3,7 @@
 #   make            library (build/libgraphicx.a) + tools + examples
 #   make lib        only the library
 #   make test       build and run the unit tests
+#   make screenshots  every example's screen as docs/img/examples/<name>.png (gfx-snap)
 #   make clean
 #
 # Outputs: build/libgraphicx.a, bin/gfx-convert, bin/gfx-play, bin/example-*
@@ -19,11 +20,11 @@ LIB_SRCS := src/graphicx.cpp src/image_io.cpp src/terminal.cpp src/color.cpp src
             src/views.cpp src/richtext.cpp src/controls.cpp src/form.cpp src/charts.cpp src/export.cpp
 LIB_OBJS := $(LIB_SRCS:src/%.cpp=build/%.o)
 
-TOOLS    := bin/gfx-convert bin/gfx-play
+TOOLS    := bin/gfx-convert bin/gfx-play bin/gfx-snap
 EXAMPLES := $(patsubst examples/%.cpp,bin/example-%,$(wildcard examples/*.cpp))
 TESTS    := bin/test-graphicx bin/test-ui bin/test-core bin/test-views bin/test-controls bin/test-export bin/test-security
 
-.PHONY: all lib tools examples test clean
+.PHONY: all lib tools examples test screenshots clean
 
 all: lib tools examples
 
@@ -73,6 +74,9 @@ test: $(TESTS)
 	./bin/test-controls
 	./bin/test-export
 	./bin/test-security
+
+screenshots: tools examples
+	sh tools/screenshots.sh
 
 clean:
 	rm -rf build bin

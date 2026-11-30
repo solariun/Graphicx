@@ -421,6 +421,29 @@ keys: space = pause / resume, q or Esc = quit
 - **Speed:** full-color blocks in a big window can need several MB/s of
   text. If a video drops frames, use a smaller window or an ASCII style.
 
+### gfx-snap: a terminal program's screen as a PNG
+
+```
+gfx-snap [options] -o FILE.png -- PROGRAM [ARGS...]
+  -w N          columns (default 120)
+  -h N          rows (default 36)
+  -t S          seconds before the screenshot (default 2)
+  -k S:TEXT     type TEXT at S seconds (repeatable; \e \r \n \t escapes)
+  --cell WxH    pixels per cell (default 8x16)
+  --trim        leave out the empty rows and columns (programs that print and end)
+  --max-rows N  at most the first N rows
+```
+
+- **No terminal window needed:** the program runs in a pseudo-terminal; a
+  small terminal emulator (UTF-8, cursor moves, erase, scrolling, the
+  alternate screen, 16 / 256 / 24-bit colours) reads what it writes into a
+  `gfx::ui::Surface`, and `gfx::ui::screenshot()` makes the picture.
+- **When:** at `-t` seconds, or when the program ends if that is sooner; then
+  the program gets `q`, and SIGTERM / SIGKILL if it does not quit.
+- **Mouse:** `-k` can type SGR mouse reports (`\e[<0;X;YM` press,
+  `\e[<32;X;YM` drag, `\e[<0;X;Ym` release) to click and drag.
+- `make screenshots` uses it for every example (`tools/screenshots.sh`).
+
 ---
 
 ## Examples
@@ -429,51 +452,62 @@ keys: space = pause / resume, q or Esc = quit
 Each one is short and commented for learners; the guides say which to read
 when.
 
+Every picture below is what the example really drew: `make screenshots` runs
+each one in a 120 x 36 pseudo-terminal with `gfx-snap` (see Tools) and saves
+its screen in `docs/img/examples/`. The examples that print and end show their
+first 48 rows; `gfx-chart-image`, `gfx-png-save` and `ui-screenshot` show the
+PNG file they write; `ui-custom-widget` has a sine wave drawn on it with the
+mouse first, `ui-dialogs` has its message open, `ui-main-loop` has been
+started.
+
 **Interfaces** (`ui-*`, see [docs/GUIDE.md](docs/GUIDE.md) and [docs/COOKBOOK.md](docs/COOKBOOK.md))
 
-| Example | Shows |
-|---------|-------|
-| `ui-hello` | the smallest complete interface (a label, buttons, a layout, `run()`) |
-| `ui-form` | a settings `Form` bound to variables, a notice on Save, confirm before quitting |
-| `ui-layout` | every layout container and size kind; a sidebar that disappears on narrow screens |
-| `ui-dialogs` | `message`, `ask` (with validation), `confirm`, a popup menu, notices in each tone |
-| `ui-actions-menus` | actions with keys, a toolbar with menus, a right-click menu, generated help |
-| `ui-controls` | every input control: drop-down, spin box, slider, toggles, radio groups, check list, closable tabs |
-| `ui-log-viewer` | a `TextView` that follows its tail, coloured markup, filtering |
-| `ui-charts` | `Plot` with markers and bands, `BarChart`, `Heatmap`, `Gauge` styles |
-| `ui-dashboard` | gauges, level meters, sparklines, plots and a heatmap fed by timers |
-| `ui-spectrum` | a pretend radio: spectrum, waterfall and S-meter, tuned with the mouse |
-| `ui-file-browser` | a lazily loaded `TreeView`, a sortable `Table`, details in a `KeyValue` |
-| `ui-themes` | every theme, switched live; a custom theme; 256-colour mode |
-| `ui-custom-widget` | for experts: two widgets written from scratch (DotCanvas, Painter, mouse drag) |
-| `ui-main-loop` | your own main loop (`readEvent` → `dispatch` → `frame`) |
-| `ui-screenshot` | screenshots and an `ImageComposer` report as PNG, no terminal needed |
-| `ui-testing` | testing an interface offscreen with `TestScreen` (PASS/FAIL) |
-| `dashboard` | the original tour of the basic widgets |
+| Screen | Example | Shows |
+|--------|---------|-------|
+| <img src="docs/img/examples/ui-hello.png" width="320" alt="ui-hello"> | `ui-hello` | the smallest complete interface (a label, buttons, a layout, `run()`) |
+| <img src="docs/img/examples/ui-form.png" width="320" alt="ui-form"> | `ui-form` | a settings `Form` bound to variables, a notice on Save, confirm before quitting |
+| <img src="docs/img/examples/ui-layout.png" width="320" alt="ui-layout"> | `ui-layout` | every layout container and size kind; a sidebar that disappears on narrow screens |
+| <img src="docs/img/examples/ui-dialogs.png" width="320" alt="ui-dialogs"> | `ui-dialogs` | `message`, `ask` (with validation), `confirm`, a popup menu, notices in each tone |
+| <img src="docs/img/examples/ui-actions-menus.png" width="320" alt="ui-actions-menus"> | `ui-actions-menus` | actions with keys, a toolbar with menus, a right-click menu, generated help |
+| <img src="docs/img/examples/ui-controls.png" width="320" alt="ui-controls"> | `ui-controls` | every input control: drop-down, spin box, slider, toggles, radio groups, check list, closable tabs |
+| <img src="docs/img/examples/ui-log-viewer.png" width="320" alt="ui-log-viewer"> | `ui-log-viewer` | a `TextView` that follows its tail, coloured markup, filtering |
+| <img src="docs/img/examples/ui-charts.png" width="320" alt="ui-charts"> | `ui-charts` | `Plot` with markers and bands, `BarChart`, `Heatmap`, `Gauge` styles |
+| <img src="docs/img/examples/ui-dashboard.png" width="320" alt="ui-dashboard"> | `ui-dashboard` | gauges, level meters, sparklines, plots and a heatmap fed by timers |
+| <img src="docs/img/examples/ui-spectrum.png" width="320" alt="ui-spectrum"> | `ui-spectrum` | a pretend radio: spectrum, waterfall and S-meter, tuned with the mouse |
+| <img src="docs/img/examples/ui-file-browser.png" width="320" alt="ui-file-browser"> | `ui-file-browser` | a lazily loaded `TreeView`, a sortable `Table`, details in a `KeyValue` |
+| <img src="docs/img/examples/ui-themes.png" width="320" alt="ui-themes"> | `ui-themes` | every theme, switched live; a custom theme; 256-colour mode |
+| <img src="docs/img/examples/ui-custom-widget.png" width="320" alt="ui-custom-widget"> | `ui-custom-widget` | for experts: two widgets written from scratch (DotCanvas, Painter, mouse drag) |
+| <img src="docs/img/examples/ui-main-loop.png" width="320" alt="ui-main-loop"> | `ui-main-loop` | your own main loop (`readEvent` → `dispatch` → `frame`) |
+| <img src="docs/img/examples/ui-screenshot.png" width="320" alt="ui-screenshot"> | `ui-screenshot` | screenshots and an `ImageComposer` report as PNG, no terminal needed |
+| <img src="docs/img/examples/ui-testing.png" width="320" alt="ui-testing"> | `ui-testing` | testing an interface offscreen with `TestScreen` (PASS/FAIL) |
+| <img src="docs/img/examples/dashboard.png" width="320" alt="dashboard"> | `dashboard` | the original tour of the basic widgets |
 
 **Pictures** (`gfx-*`, see [docs/GRAPHICS.md](docs/GRAPHICS.md))
 
-| Example | Shows |
-|---------|-------|
-| `gfx-hello-picture` | an Image, a Canvas and `render()` in five lines |
-| `gfx-shapes` | every Canvas primitive in a gallery; `--png` export |
-| `gfx-text` | both built-in fonts, scales, alignment, effects |
-| `gfx-colormaps` | every colormap; a heat map with any of them |
-| `gfx-pixel-modes` | one picture in half blocks, quadrants, braille and ASCII |
-| `gfx-image-file` | load a picture file and fit it to the terminal, with options |
-| `gfx-palette` | the 256-colour palette, nearest colours, brightness and contrast |
-| `gfx-gauge-canvas` | dial gauges drawn with Canvas |
-| `gfx-png-save` | paint a picture and save it as PNG |
-| `gfx-chart-image` | a complete chart drawn into an image and saved as PNG |
-| `gfx-picture-panel` | pictures inside a text interface (`Painter::image`, `DotCanvas`) |
-| `gfx-clock` | an analogue clock, animated |
-| `gfx-plasma` | the animation loop with `gfx::Screen`: timing, resize, colour modes |
-| `gfx-starfield` | 3-D stars with anti-aliased streaks |
-| `gfx-sprite` | sprites with transparency over a background |
-| `gfx-mandelbrot` | a zoomable Mandelbrot set |
-| `gfx-life` | Conway's Game of Life in braille dots |
-| `gfx-waterfall` | a spectrum and scrolling waterfall drawn with Canvas |
-| `hello`, `show-image`, `animation`, `canvas` | the original picture examples |
+| Screen | Example | Shows |
+|--------|---------|-------|
+| <img src="docs/img/examples/gfx-hello-picture.png" width="320" alt="gfx-hello-picture"> | `gfx-hello-picture` | an Image, a Canvas and `render()` in five lines |
+| <img src="docs/img/examples/gfx-shapes.png" width="320" alt="gfx-shapes"> | `gfx-shapes` | every Canvas primitive in a gallery; `--png` export |
+| <img src="docs/img/examples/gfx-text.png" width="320" alt="gfx-text"> | `gfx-text` | both built-in fonts, scales, alignment, effects |
+| <img src="docs/img/examples/gfx-colormaps.png" width="320" alt="gfx-colormaps"> | `gfx-colormaps` | every colormap; a heat map with any of them |
+| <img src="docs/img/examples/gfx-pixel-modes.png" width="320" alt="gfx-pixel-modes"> | `gfx-pixel-modes` | one picture in half blocks, quadrants, braille and ASCII |
+| <img src="docs/img/examples/gfx-image-file.png" width="320" alt="gfx-image-file"> | `gfx-image-file` | load a picture file and fit it to the terminal, with options |
+| <img src="docs/img/examples/gfx-palette.png" width="320" alt="gfx-palette"> | `gfx-palette` | the 256-colour palette, nearest colours, brightness and contrast |
+| <img src="docs/img/examples/gfx-gauge-canvas.png" width="320" alt="gfx-gauge-canvas"> | `gfx-gauge-canvas` | dial gauges drawn with Canvas |
+| <img src="docs/img/examples/gfx-png-save.png" width="320" alt="gfx-png-save"> | `gfx-png-save` | paint a picture and save it as PNG |
+| <img src="docs/img/examples/gfx-chart-image.png" width="320" alt="gfx-chart-image"> | `gfx-chart-image` | a complete chart drawn into an image and saved as PNG |
+| <img src="docs/img/examples/gfx-picture-panel.png" width="320" alt="gfx-picture-panel"> | `gfx-picture-panel` | pictures inside a text interface (`Painter::image`, `DotCanvas`) |
+| <img src="docs/img/examples/gfx-clock.png" width="320" alt="gfx-clock"> | `gfx-clock` | an analogue clock, animated |
+| <img src="docs/img/examples/gfx-plasma.png" width="320" alt="gfx-plasma"> | `gfx-plasma` | the animation loop with `gfx::Screen`: timing, resize, colour modes |
+| <img src="docs/img/examples/gfx-starfield.png" width="320" alt="gfx-starfield"> | `gfx-starfield` | 3-D stars with anti-aliased streaks |
+| <img src="docs/img/examples/gfx-sprite.png" width="320" alt="gfx-sprite"> | `gfx-sprite` | sprites with transparency over a background |
+| <img src="docs/img/examples/gfx-mandelbrot.png" width="320" alt="gfx-mandelbrot"> | `gfx-mandelbrot` | a zoomable Mandelbrot set |
+| <img src="docs/img/examples/gfx-life.png" width="320" alt="gfx-life"> | `gfx-life` | Conway's Game of Life in braille dots |
+| <img src="docs/img/examples/gfx-waterfall.png" width="320" alt="gfx-waterfall"> | `gfx-waterfall` | a spectrum and scrolling waterfall drawn with Canvas |
+| <img src="docs/img/examples/hello.png" width="320" alt="hello"> | `hello` | an Image printed in the three styles (an original example) |
+| <img src="docs/img/examples/show-image.png" width="320" alt="show-image"> | `show-image` | a picture file filling the terminal (an original example) |
+| <img src="docs/img/examples/animation.png" width="320" alt="animation"> | `animation` | 30 fps full-screen animation with `gfx::Screen` (an original example) |
+| <img src="docs/img/examples/canvas.png" width="320" alt="canvas"> | `canvas` | every canvas primitive in the four pixel modes (an original example) |
 
 ------|-------|
 | `examples/hello.cpp` | build a picture in memory and print it in all three styles |
@@ -510,9 +544,10 @@ include/graphicx/charts.h     Heatmap, Gauge
 include/graphicx/export.h     screenshots, chart images, ImageComposer
 include/graphicx/testing.h    TestScreen
 src/                          implementations (font_data.h: the bitmap fonts)
-tools/                        gfx-convert, gfx-play
+tools/                        gfx-convert, gfx-play, gfx-snap, screenshots.sh
 examples/                     ui-* (interfaces), gfx-* (pictures), and the originals
-docs/                         GUIDE, GRAPHICS, COOKBOOK, ADVANCED, REFERENCE
+docs/                         GUIDE, GRAPHICS, COOKBOOK, ADVANCED, REFERENCE;
+                              img/examples: the examples' screenshots
 logos/                        the logo set (see "Logo" below)
 tests/                        test_graphicx, test_ui, test_core, test_views,
                               test_controls, test_export, test_security (make test)

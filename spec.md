@@ -24,6 +24,7 @@ the code disagree, the disagreement is a defect to be resolved here first.
 
 | Date | Change |
 |---|---|
+| 2026-11-30 | **Example screenshots and `gfx-snap`** (asked by Gustavo: "run all examples, save a screenshot and add it to the README"): `tools/gfx-snap.cpp` runs any program in a pseudo-terminal of a given size (POSIX `posix_openpt`, no library), reads what it writes through a small terminal emulator into a `ui::Surface` (UTF-8; cursor moves, erase, scrolling, auto-wrap, the alternate screen; SGR attributes and colours: 16, 256 and 24-bit), optionally types keys at given times, and saves `screenshot()` of the screen as PNG at a given time or when the program ends; then it ends the program (`q`, then SIGTERM, then SIGKILL). `make screenshots` runs all 39 examples through it (`docs/img/examples/<name>.png`, 1.1 MB); the README's example tables show each one's screen. Each picture is what the example really drew, not a mock-up. |
 | 2026-11-30 | **The Graphicx logo** (D14), asked by Gustavo ("create a full set of logos and options … make it part of the repo in the logos"): `logos/` holds the brand set — the wordmark `graphicx` with the mark on its right; the mark is one terminal character cell holding 2 × 4 pixels in eight colours (amber → teal): pictures inside a text cell, which is what the library does. Variants: horizontal for dark and light backgrounds, single-colour white and black, stacked, mark alone, app icon (dark and light tiles), favicon, a 1280 × 640 banner for GitHub's social preview (dark and light), a contact sheet of every option, and the logo drawn by Graphicx itself (`gfx-convert`: truecolor half blocks to `cat`, and plain ASCII). Every SVG is outlined paths (no font needed); every PNG is rendered from its SVG. The README opens with the logo (dark or light by the reader's theme) and has a *Logo* section. |
 | 2026-11-30 | **Display inside another program's screen** (asked for TBoyEmu's Quadrants / Braille picture modes): `Display::setOrigin(x, y)` draws the surface with its top-left cell at that 0-based terminal position (default 0, 0: as before); `Display::setSynchronized(bool)` (default true) leaves out the `?2026h` / `?2026l` wrapper for a program that wraps the whole frame itself. `test_ui` +checks. |
 | 2026-11-29 | **Plot::Style::AsciiLine**: the ASCII line of `Ascii` without the glow, the background untouched (as `Line` is to `Shaded`). `test_ui` +2 checks. |
@@ -104,15 +105,16 @@ A layer uses only the layers above it.
 | `include/graphicx/export.h`, `src/export.cpp` | `screenshot`, `renderImage`, `ImageComposer` |
 | `include/graphicx/testing.h`, `src/testing.cpp` | `TestScreen` |
 | `include/graphicx/tui.h` | the umbrella include |
-| `tools/` | `gfx-convert`, `gfx-play` |
+| `tools/` | `gfx-convert`, `gfx-play`, `gfx-snap` (a program's screen as PNG, through a pseudo-terminal) |
 | `examples/` | `ui-*` (interfaces), `gfx-*` (pictures), `hello`, `show-image`, `animation`, `canvas`, `dashboard` |
 | `tests/` | `test_graphicx`, `test_ui`, `test_core`, `test_views`, `test_controls`, `test_export`, `test_security` |
-| `docs/` | `GUIDE.md`, `GRAPHICS.md`, `COOKBOOK.md`, `ADVANCED.md`, `REFERENCE.md` |
+| `docs/` | `GUIDE.md`, `GRAPHICS.md`, `COOKBOOK.md`, `ADVANCED.md`, `REFERENCE.md`; `docs/img/examples/` the examples' screenshots (`make screenshots`) |
 | `logos/` | the logo set (D14): `*.svg` outlined, `*.png` rendered from them, `graphicx-logo.ans` / `.txt` drawn by `gfx-convert` |
 | `README.md`, `CONTRIBUTING.md`, `spec.md`, `LICENSE`, `third_party/stb_image.h` | |
 
 **Make targets:** `make` (library `build/libgraphicx.a`, tools, examples), `make lib`, `make examples` (every
-`examples/*.cpp` → `bin/example-<name>`), `make test` (every test program), `make clean`.
+`examples/*.cpp` → `bin/example-<name>`), `make test` (every test program), `make screenshots` (every example run
+through `gfx-snap` into `docs/img/examples/`), `make clean`.
 
 ## 2. Requirements
 
@@ -232,6 +234,26 @@ stretched to the cell, Latin-1 accents stripped, unknown code points as a hollow
 braille, box drawing, shades); `renderImage(Plot)` draws series, fill, bands, markers, grid and axes at pixel
 resolution (without `rangeFall` smoothing); `renderImage(Waterfall)` uses the raw rows (or the history);
 `ImageComposer` stacks caption, text, plot, waterfall, image, gap and custom sections and saves PNG.
+
+**gfx-snap** (`tools/gfx-snap.cpp`): runs a program in a pseudo-terminal (`posix_openpt`, `grantpt`, `unlockpt`; the
+child gets its own session, the terminal as controlling terminal, `TIOCSWINSZ` of `-w` × `-h`, `TERM=xterm-256color`,
+`COLORTERM=truecolor`, `COLUMNS` / `LINES`). Its output goes through an emulator into two `ui::Surface`s (main and
+alternate screen): UTF-8 (every code point one column wide, through `safeCodePoint`; a broken sequence is U+FFFD),
+CR LF VT FF BS TAB, ESC c / ESC M, CSI H f A B C D E F G ` d J K m s u, DEC private modes 7 (auto-wrap) and
+47 / 1047 / 1049 (alternate screen; the cursor saved and restored), scrolling at the bottom row, at most 32
+parameters per sequence, OSC and charset selections read and ignored; SGR 0–9, 22–29, 30–37, 38;5 / 38;2, 39, 40–47,
+48;5 / 48;2, 49, 90–97, 100–107 (reverse is applied when the cell is written). Default colours `#E6E2D9` on
+`#0E0E12`. `-k S:TEXT` writes TEXT at S seconds. The picture is taken at `-t` seconds or when the program closes its
+terminal or exits (its remaining output read for up to 0.5 s), whichever comes first; `--trim` keeps the cells from the
+top-left corner to the last non-blank one (a blank: a space on the default background), `--max-rows N` at most N
+rows. Then a running program gets `q`, 0.5 s later SIGTERM, 0.5 s later SIGKILL. Exit 0 with the PNG written; 1 when
+the terminal, the fork or the PNG fails; 2 on bad options. **`make screenshots`** (`tools/screenshots.sh`): every
+example, in a temporary working directory, into `docs/img/examples/<name>.png` — interactive ones 120 × 36 after
+3 s (`ui-dialogs` with `m` typed, `ui-main-loop` with Enter and 4 s, `ui-custom-widget` with a sine wave dragged with
+SGR mouse reports), printing ones in a 200-row terminal (420 for `canvas`) trimmed to at most 48 rows,
+`gfx-chart-image` / `gfx-png-save` / `ui-screenshot` as the PNG they write; the picture examples read
+`logos/graphicx-banner-dark.png` by a relative name (no home directory in the pictures), `ui-file-browser` lists
+`src/`.
 
 ## 10. Validation evidence
 
