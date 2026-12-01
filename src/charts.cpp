@@ -354,5 +354,183 @@ void Gauge::draw(Painter& p, const Theme& t, bool) {
     if (!label.empty() && labelRow < H) p.text(rect(0, labelRow, W, 1), label, t.text, Align::Center);
 }
 
+// ---------------------------------------------------------------- Scatter --
+
+Scatter::Scatter()
+    : range(0), axes(true), density(true), colormap(Colormap::Inferno), color(rgb(0, 0, 0)), useColor(false) {}
+
+Extent Scatter::preferredSize(int availableWidth, int availableHeight) const {
+    // A square of dots: w cells across give 2w dots, h rows 4h dots.
+    const int h = std::max(4, std::min(availableHeight > 0 ? availableHeight : 12, 16));
+    return extent(std::min(availableWidth > 0 ? availableWidth : 2 * h, 2 * h), h);
+}
+
+void Scatter::draw(Painter& p, const Theme& t, bool) {
+    const int W = p.width(), H = p.height();
+    if (W < 2 || H < 2) return;
+    // The square: as wide in dots as it is tall.
+    const int side = std::min(W * 2, H * 4);
+    const int cols = (side + 1) / 2, rows = (side + 3) / 4;
+    const int x0 = (W - cols) / 2, y0 = (H - rows) / 2;
+    double r = range;
+    if (!(r > 0)) {
+        r = 0;
+        for (std::size_t i = 0; i < points.size(); ++i)
+            if (std::isfinite(points[i].x) && std::isfinite(points[i].y))
+                r = std::max(r, std::max(std::fabs(points[i].x), std::fabs(points[i].y)));
+        for (std::size_t i = 0; i < references.size(); ++i)
+            r = std::max(r, std::max(std::fabs(references[i].x), std::fabs(references[i].y)));
+        r = r > 0 ? r * 1.1 : 1;
+    }
+    const int dw = cols * 2, dh = rows * 4;
+    // Dot of a value: (0, 0) in the middle, y up.
+    struct Map {
+        static int at(double v, double r, int n) {
+            const double f = (v / r + 1) / 2 * (n - 1);
+            return f < 0 || f > n - 1 || !std::isfinite(f) ? -1 : static_cast<int>(std::floor(f + 0.5));
+        }
+    };
+    std::vector<int> count(static_cast<std::size_t>(dw * dh), 0);
+    int most = 0;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const int x = Map::at(points[i].x, r, dw), y = Map::at(-points[i].y, r, dh);
+        if (x < 0 || y < 0) continue;
+        int& c = count[static_cast<std::size_t>(y * dw + x)];
+        most = std::max(most, ++c);
+    }
+    DotCanvas dots(cols, rows);
+    const Rgb axisColor = lerp(t.background, t.dim, 0.6);
+    if (axes) {
+        for (int x = 0; x < dw; ++x) dots.set(x, dh / 2, axisColor);
+        for (int y = 0; y < dh; ++y) dots.set(dw / 2, y, axisColor);
+    }
+    const Rgb one = useColor ? color : t.accent;
+    for (int y = 0; y < dh; ++y)
+        for (int x = 0; x < dw; ++x) {
+            const int c = count[static_cast<std::size_t>(y * dw + x)];
+            if (!c) continue;
+            // log scale: a single point stays visible next to a thousand
+            const double f = most > 1 ? 0.25 + 0.75 * std::log(static_cast<double>(c)) / std::log(static_cast<double>(most)) : 1.0;
+            dots.set(x, y, density ? gfx::colormap(colormap, f) : one);
+        }
+    for (std::size_t i = 0; i < references.size(); ++i) {
+        const int x = Map::at(references[i].x, r, dw), y = Map::at(-references[i].y, r, dh);
+        if (x < 0 || y < 0) continue;
+        for (int d = -1; d <= 1; ++d) {
+            if (x + d >= 0 && x + d < dw) dots.set(x + d, y, t.good);
+            if (y + d >= 0 && y + d < dh) dots.set(x, y + d, t.good);
+        }
+    }
+    dots.paint(p, x0, y0);
+    if (!title.empty()) p.text(0, 0, title, t.text, Bold);
+}
+
+// --------------------------------------------------------------- Timeline --
+
+Timeline::Timeline() : from(0), to(0), cursor(std::numeric_limits<double>::quiet_NaN()), selected(-1) {}
+
+Extent Timeline::preferredSize(int availableWidth, int) const {
+    return extent(availableWidth, static_cast<int>(std::max<std::size_t>(1, lanes.size())) + 1);
+}
+
+int Timeline::labelColumns() const {
+    int w = 0;
+    for (std::size_t i = 0; i < lanes.size(); ++i) w = std::max(w, columns(lanes[i]));
+    return w ? w + 1 : 0;
+}
+
+void Timeline::axis(double& a, double& b) const {
+    a = from;
+    b = to;
+    if (b > a) return;
+    a = 0;
+    b = 1;
+    bool any = false;
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+        if (!std::isfinite(spans[i].start) || !std::isfinite(spans[i].end)) continue;
+        if (!any) {
+            a = spans[i].start;
+            b = spans[i].end;
+            any = true;
+        }
+        a = std::min(a, spans[i].start);
+        b = std::max(b, spans[i].end);
+    }
+    if (std::isfinite(cursor)) b = std::max(b, cursor);
+    if (!(b > a)) b = a + 1;
+}
+
+void Timeline::draw(Painter& p, const Theme& t, bool) {
+    const int W = p.width(), H = p.height();
+    const int lw = std::min(labelColumns(), W / 3), plotW = W - lw;
+    const int laneRows = std::max(0, H - 1);
+    if (plotW < 4 || laneRows < 1) return;
+    double a, b;
+    axis(a, b);
+    const double per = (b - a) / plotW;  // units per column
+    const Rgb track = lerp(t.background, t.text, 0.08);
+    for (int l = 0; l < laneRows; ++l) {
+        if (static_cast<std::size_t>(l) < lanes.size()) p.text(rect(0, l, lw, 1), lanes[static_cast<std::size_t>(l)], t.dim, Align::Left);
+        p.fill(rect(lw, l, plotW, 1), track);
+    }
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+        const Span& s = spans[i];
+        if (s.lane < 0 || s.lane >= laneRows || !std::isfinite(s.start) || !std::isfinite(s.end)) continue;
+        int c0 = static_cast<int>(std::floor((s.start - a) / per)), c1 = static_cast<int>(std::ceil((s.end - a) / per));
+        c0 = std::max(0, c0);
+        c1 = std::min(plotW, std::max(c0 + 1, c1));
+        if (c0 >= plotW) continue;
+        const bool sel = static_cast<int>(i) == selected;
+        const Rgb bg = sel ? t.focus : (s.useColor ? s.color : t.accent);
+        p.fill(rect(lw + c0, s.lane, c1 - c0, 1), bg);
+        if (!s.label.empty() && c1 - c0 > 2) p.text(rect(lw + c0, s.lane, c1 - c0, 1), s.label, sel ? t.accentText : t.background, Align::Left, sel ? Bold : Plain);
+    }
+    if (std::isfinite(cursor) && cursor >= a && cursor <= b) {
+        const int c = std::min(plotW - 1, static_cast<int>((cursor - a) / per));
+        for (int l = 0; l < laneRows; ++l) p.put(lw + c, l, 0x2502, t.warn);
+    }
+    // The axis: a few round numbers.
+    const int y = laneRows;
+    double stepv = 1;
+    const double span = b - a, target = span / std::max(1, plotW / 10);
+    const double mag = std::pow(10.0, std::floor(std::log10(std::max(1e-12, target))));
+    const double choices[] = {1, 2, 5, 10};
+    for (int k = 0; k < 4; ++k)
+        if (choices[k] * mag >= target) {
+            stepv = choices[k] * mag;
+            break;
+        }
+    for (double v = std::ceil(a / stepv) * stepv; v <= b; v += stepv) {
+        const int c = static_cast<int>((v - a) / per);
+        if (c < 0 || c >= plotW) continue;
+        char buf[32];
+        std::snprintf(buf, sizeof buf, stepv >= 1 ? "%.0f%s" : "%.1f%s", v, units.c_str());
+        p.put(lw + c, y, 0x2575, t.dim);
+        if (lw + c + 1 + columns(buf) <= W) p.text(lw + c + 1, y, buf, t.dim);
+    }
+}
+
+int Timeline::spanAt(int x, int y) const {
+    const int W = bounds.width, lw = std::min(labelColumns(), W / 3), plotW = W - lw;
+    if (plotW < 4 || x < lw) return -1;
+    double a, b;
+    axis(a, b);
+    const double v = a + (x - lw + 0.5) * (b - a) / plotW, slack = (b - a) / plotW;
+    for (std::size_t i = spans.size(); i-- > 0;)
+        if (spans[i].lane == y && v >= spans[i].start - slack && v <= spans[i].end + slack) return static_cast<int>(i);
+    return -1;
+}
+
+bool Timeline::handle(const Event& e) {
+    if (e.type != terminal::EventType::Mouse || e.button != terminal::MouseButton::Left || e.action != terminal::MouseAction::Press)
+        return false;
+    const int i = spanAt(e.x, e.y);
+    if (i < 0) return false;
+    selected = i;
+    std::function<void(int)> cb = onSelect;  // (a copy: the callback may change the spans)
+    if (cb) cb(i);
+    return true;
+}
+
 }  // namespace ui
 }  // namespace gfx

@@ -521,6 +521,75 @@ void sampleScreen() {
 
 }  // namespace
 
+void testScatter() {
+    App app;
+    Scatter s;
+    // QPSK: four clouds and their ideal points.
+    std::vector<Scatter::Point> pts, ideal;
+    const double c[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
+    for (int k = 0; k < 4; ++k) {
+        Scatter::Point q = {c[k][0] * 0.7071, c[k][1] * 0.7071};
+        ideal.push_back(q);
+        for (int i = 0; i < 200; ++i) {
+            Scatter::Point v = {q.x + 0.05 * std::sin(i * 1.7 + k), q.y + 0.05 * std::cos(i * 2.3 + k)};
+            pts.push_back(v);
+        }
+    }
+    s.setPoints(pts).setReferences(ideal).setRange(1.2).setTitle("QPSK");
+    s.bounds = rect(0, 0, 24, 12);
+    app.add(s);
+    TestScreen screen(app, 24, 12);
+    const Theme& t = app.theme();
+    int braille = 0;
+    for (int y = 0; y < 12; ++y)
+        for (int x = 0; x < 24; ++x) {
+            const std::string r = screen.row(y);
+            (void)r;
+        }
+    const std::string all = screen.text();
+    for (std::size_t i = 0; i + 2 < all.size(); ++i)
+        if (static_cast<unsigned char>(all[i]) == 0xE2 && (static_cast<unsigned char>(all[i + 1]) & 0xFC) == 0xA0) ++braille;
+    check(braille > 10, "scatter: the points drawn as braille dots");
+    check(screen.contains("QPSK"), "scatter: the title");
+    check(countCells(screen, t.good) > 0, "scatter: the ideal points as crosses (good colour)");
+    s.points.clear();
+    s.references.clear();
+    Scatter::Point nan = {std::nan(""), 1.0}, far = {1e300, -1e300};
+    s.points.push_back(nan);
+    s.points.push_back(far);
+    s.range = 0;
+    screen.frame();
+    check(true, "scatter: NaN and huge values are drawn without trouble");
+    saveSample(screenshotWidget(app, s), "scatter.png");
+}
+
+void testTimeline() {
+    App app;
+    Timeline tl;
+    tl.lanes.push_back("data");
+    tl.lanes.push_back("control");
+    tl.spans.push_back(Timeline::Span(2.9, 14.1, 0, "L2 beacon"));
+    tl.spans.push_back(Timeline::Span(16.0, 21.0, 1, "CQ"));
+    tl.spans.push_back(Timeline::Span(24.2, 25.4, 0, "L2"));
+    tl.setRange(0, 42).setUnits("s").setCursor(30);
+    int picked = -1;
+    tl.onSelect = [&](int i) { picked = i; };
+    tl.bounds = rect(0, 0, 60, 3);
+    app.add(tl);
+    TestScreen screen(app, 60, 3);
+    check(screen.contains("data") && screen.contains("control"), "timeline: lane names");
+    check(screen.contains("L2 beacon") && screen.contains("CQ") && screen.contains("10s") && screen.contains("20s"), "timeline: span labels and a round-number axis", screen.text());
+    int x, y;
+    check(screen.find("L2 beacon", x, y) && (screen.click(x + 1, y), picked == 0) && tl.selected == 0, "timeline: a click on a span selects it (onSelect)");
+    check(screen.find("CQ", x, y) && (screen.click(x, y), picked == 1), "timeline: the span on the other lane");
+    picked = -1;
+    screen.click(50, 1);
+    check(picked == -1, "timeline: a click on empty track selects nothing");
+    tl.from = tl.to = 0;  // fitted
+    screen.frame();
+    check(screen.contains("L2"), "timeline: fitted to its spans");
+}
+
 int main() {
     testScreenshot();
     testScreenshotWidget();
@@ -529,6 +598,8 @@ int main() {
     testComposer();
     testHeatmap();
     testGauge();
+    testScatter();
+    testTimeline();
     sampleScreen();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

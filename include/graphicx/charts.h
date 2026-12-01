@@ -21,6 +21,13 @@
 //                      cell): an arc from min to max with good / warn / bad
 //                      zones, either a needle or a filled arc for the value,
 //                      and the value and a label written in the middle.
+//    gfx::ui::Scatter  points on a plane in braille dots, coloured by how
+//                      many fall on each dot (a colormap), with optional
+//                      reference marks: constellation diagrams (I/Q), x-y
+//                      plots of measurements, clusters.
+//    gfx::ui::Timeline lanes of coloured spans along a time axis (what
+//                      happened when), with labels, a cursor, and the span
+//                      under a click selected (onSelect).
 //
 //  Example
 //  -------
@@ -321,6 +328,91 @@ public:
     int ticks;
     bool useColor;
     Rgb color;
+};
+
+// ---------------------------------------------------------------- Scatter --
+
+// Points on a plane, drawn with braille dots (2 x 4 per cell).  A dot hit
+// by more points is drawn hotter (colormap), so clouds show their density.
+//
+//     Scatter iq;
+//     iq.setTitle("16QAM").setRange(1.5).setReferences(ideal);
+//     iq.points = received;            // or setPoints(...)
+class Scatter : public Widget {
+public:
+    struct Point {
+        double x, y;
+    };
+    Scatter();
+
+    std::vector<Point> points;      // the data
+    std::vector<Point> references;  // ideal positions, drawn as small crosses
+    double range;                   // half-width of the square shown around (0, 0); 0 = fitted to the points
+    bool axes;                      // a dim cross through (0, 0)
+    bool density;                   // colour by count (default); false: one colour
+    Colormap colormap;              // for density (default Inferno)
+    Rgb color;                      // single colour (density false); default: the theme's accent
+    bool useColor;
+    std::string title;              // written top-left (empty: none)
+
+    Scatter& setPoints(const std::vector<Point>& p) { points = p; return *this; }
+    Scatter& setReferences(const std::vector<Point>& r) { references = r; return *this; }
+    Scatter& setRange(double halfWidth) { range = halfWidth; return *this; }
+    Scatter& setAxes(bool on = true) { axes = on; return *this; }
+    Scatter& setDensity(bool on = true) { density = on; return *this; }
+    Scatter& setColormap(Colormap m) { colormap = m; return *this; }
+    Scatter& setColor(Rgb c) { color = c; useColor = true; return *this; }
+    Scatter& setTitle(const std::string& s) { title = s; return *this; }
+
+    // The square drawn keeps its aspect: about 1 cell wide per 2 dots across
+    // and 4 down (terminal cells are about twice as tall as wide).
+    Extent preferredSize(int availableWidth, int availableHeight) const;
+    void draw(Painter& p, const Theme& t, bool focused);
+};
+
+// --------------------------------------------------------------- Timeline --
+
+// What happened when: lanes (rows) of coloured spans along a time axis.
+//
+//     Timeline tl;
+//     tl.lanes = {"data", "control", "tone"};
+//     tl.spans.push_back(Timeline::Span(2.9, 4.1, 0, "L2 beacon"));
+//     tl.onSelect = [](int i) { ... };     // a click on a span
+class Timeline : public Widget {
+public:
+    struct Span {
+        Span() : start(0), end(0), lane(0), color(rgb(0, 0, 0)), useColor(false) {}
+        Span(double s, double e, int l, const std::string& text) : start(s), end(e), lane(l), color(rgb(0, 0, 0)), useColor(false), label(text) {}
+        double start, end;  // in the axis's units (seconds, say)
+        int lane;
+        Rgb color;          // default: the theme's accent
+        bool useColor;
+        std::string label;  // written on the span when it fits
+    };
+    Timeline();
+
+    std::vector<std::string> lanes;  // lane names, drawn in a column on the left
+    std::vector<Span> spans;
+    double from, to;                 // the axis; from == to: fitted to the spans
+    double cursor;                   // a marker line (NaN: none), e.g. "now"
+    int selected;                    // index into spans (-1: none), drawn highlighted
+    std::string units;               // written after the axis numbers ("s")
+    std::function<void(int)> onSelect;  // a click on a span (its index)
+
+    Timeline& setRange(double a, double b) { from = a; to = b; return *this; }
+    Timeline& setCursor(double c) { cursor = c; return *this; }
+    Timeline& setUnits(const std::string& u) { units = u; return *this; }
+
+    // Rows: one per lane and one for the axis.
+    Extent preferredSize(int availableWidth, int availableHeight) const;
+    bool focusable() const { return false; }
+    void draw(Painter& p, const Theme& t, bool focused);
+    bool handle(const Event& e);
+
+private:
+    int labelColumns() const;
+    void axis(double& a, double& b) const;
+    int spanAt(int x, int y) const;
 };
 
 }  // namespace ui

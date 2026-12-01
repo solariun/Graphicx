@@ -912,6 +912,8 @@ int main() {
 | `Waterfall` | a scrolling colour picture of rows of values (a spectrogram) | `addRow(std::vector<float>)`; `low` / `high` set the colour range |
 | `Gauge` | a round dial with colour zones | `setValue()`; `setRange()`, `setZones()`, `setLabel()`, `setUnits()` |
 | `Heatmap` | a grid of values as colours | `setData(columns, rows, values)`, `setValue(column, row, v)` |
+| `Scatter` | points on a square plane (a constellation), coloured by density | `points` (`{x, y}`); `setRange()`, `setReferences()` |
+| `Timeline` | lanes of spans along a time axis; click a span | `lanes`, `spans` (`Span(start, end, lane, label)`); `setRange()`, `setCursor()`, `onSelect` |
 | `LevelMeter` | several level bars stacked (audio L / R) | `set(channel, value, text)` |
 | `Meter` | one level bar | `update(value)` |
 | `Sparkline` | a tiny history graph | `push(value)` |

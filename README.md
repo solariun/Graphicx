@@ -370,7 +370,7 @@ top. Programs with their own loop call `app.dispatch(event)` and
 | `RichLabel` (`richtext.h`) | text with `[b]bold[/b] [good]colors[/]` markup |
 | `Dropdown`, `SpinBox`, `CheckList`, `TreeView`, `KeyValue` (`controls.h`) | combo box, number with arrows, list of check boxes, tree, aligned properties |
 | `Form` (`form.h`) | labelled fields bound to your variables, laid out by itself |
-| `Heatmap`, `Gauge` (`charts.h`) | a grid of values in colour, a dial |
+| `Heatmap`, `Gauge`, `Scatter`, `Timeline` (`charts.h`) | a grid of values in colour, a dial, a cloud of points (a constellation), lanes of spans along a time axis |
 
 Every widget takes its colors from the `Theme`, so every theme works
 everywhere, and everything clickable also works from the keyboard.
@@ -540,7 +540,7 @@ include/graphicx/views.h      TextView, StripView, RasterView, ScrollView, Level
 include/graphicx/richtext.h   color markup, RichLabel
 include/graphicx/controls.h   Dropdown, SpinBox, CheckList, TreeView, KeyValue
 include/graphicx/form.h       Form
-include/graphicx/charts.h     Heatmap, Gauge
+include/graphicx/charts.h     Heatmap, Gauge, Scatter, Timeline
 include/graphicx/export.h     screenshots, chart images, ImageComposer
 include/graphicx/testing.h    TestScreen
 src/                          implementations (font_data.h: the bitmap fonts)

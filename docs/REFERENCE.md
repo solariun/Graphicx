@@ -42,7 +42,7 @@ Conventions used below:
 - [richtext.h](#richtexth): [markup](#markup), [RichColor](#richcolor), [RichStyle](#richstyle), [RichSpan, RichLine](#richspan-richline), [parsing functions](#parsing-functions), [wrapping functions](#wrapping-functions), [drawing functions](#drawing-functions), [RichLabel](#richlabel)
 - [controls.h](#controlsh): [PopupList](#popuplist), [Dropdown](#dropdown), [SpinBox](#spinbox), [CheckList](#checklist), [TreeNode](#treenode), [TreeView](#treeview), [KeyValue](#keyvalue)
 - [form.h](#formh): [Form](#form)
-- [charts.h](#chartsh): [Heatmap](#heatmap), [Gauge](#gauge)
+- [charts.h](#chartsh): [Heatmap](#heatmap), [Gauge](#gauge), [Scatter](#scatter), [Timeline](#timeline)
 - [export.h](#exporth): [ScreenshotOptions](#screenshotoptions), [screenshot functions](#screenshot-functions), [ChartImageOptions](#chartimageoptions), [chart export functions](#chart-export-functions), [ImageComposer](#imagecomposer)
 - [testing.h](#testingh): [TestScreen](#testscreen)
 - [tui.h](#tuih)
@@ -66,7 +66,7 @@ Conventions used below:
 | `richtext.h` | `gfx::ui` | rich text markup, `RichLabel` | widgets.h |
 | `controls.h` | `gfx::ui` | `Dropdown`, `PopupList`, `SpinBox`, `CheckList`, `TreeView`, `KeyValue` | widgets.h |
 | `form.h` | `gfx::ui` | `Form` | controls.h |
-| `charts.h` | `gfx::ui` | `Heatmap`, `Gauge` | widgets.h |
+| `charts.h` | `gfx::ui` | `Heatmap`, `Gauge`, `Scatter`, `Timeline` | widgets.h |
 | `export.h` | `gfx::ui` | screenshots, `renderImage()`, `ImageComposer` | widgets.h, png |
 | `testing.h` | `gfx::ui` | `TestScreen` | widgets.h |
 | `tui.h` | | includes all of the above except `image_io.h` | |
@@ -2302,6 +2302,69 @@ battery.setZones(30, 15).setReversed().setStyle(gfx::ui::Gauge::Style::Arc);
 | `double fraction() const` | value as 0-1 of the range (NaN stays NaN) |
 | fields `min, max, value, warnAt, badAt, reversed, label, units, format, showLimits, style, sweep, ticks, useColor, color` | behind the setters |
 | Widget overrides | `preferredSize` (20 x 8), `draw` |
+
+### Scatter
+
+Points on a plane in braille dots, kept square: a constellation (I/Q), an
+error map, any cloud of (x, y). Coloured by how many points fall on each dot
+(a colormap) or in one colour; ideal positions can be marked with small
+crosses, and a dim cross drawn through (0, 0).
+
+```cpp
+gfx::ui::Scatter iq;
+std::vector<gfx::ui::Scatter::Point> cells;
+for (size_t i = 0; i < received.size(); ++i) {
+    gfx::ui::Scatter::Point p = {received[i].real(), received[i].imag()};
+    cells.push_back(p);
+}
+iq.setPoints(cells).setReferences(qpsk).setRange(1.5).setTitle("QPSK");
+```
+
+| Member | Meaning |
+|--------|---------|
+| `Scatter()` | empty, fitted range, axes on, density colouring (Inferno) |
+| `std::vector<Point> points` | the data (`Point{x, y}`) |
+| `std::vector<Point> references` | ideal positions, drawn as small crosses |
+| `double range` | half-width of the square shown around (0, 0); 0 = fitted to the points |
+| `bool axes` | a dim cross through (0, 0) |
+| `bool density` | colour by count (default); false = one colour |
+| `Colormap colormap` | for density |
+| `Rgb color`, `bool useColor` | the single colour (density off); default the theme's accent |
+| `std::string title` | written top-left (empty: none) |
+| `setPoints`, `setReferences`, `setRange`, `setAxes`, `setDensity`, `setColormap`, `setColor`, `setTitle` | chainable setters for the fields |
+| Widget overrides | `preferredSize` (keeps the square: about 1 cell across per 2 down), `draw` |
+
+### Timeline
+
+What happened when: lanes (rows) of coloured spans along an axis (seconds,
+say), with the lane names on the left, numbers under the axis, an optional
+cursor line ("now") and a selected span drawn highlighted. A click on a span
+calls `onSelect` with its index.
+
+```cpp
+gfx::ui::Timeline tl;
+tl.lanes = {"data", "control", "tone"};
+gfx::ui::Timeline::Span beacon(2.9, 4.1, 0, "L2");
+beacon.color = theme.good;
+beacon.useColor = true;
+tl.spans.push_back(beacon);
+tl.setRange(0, 120).setCursor(now).setUnits("s");
+tl.onSelect = [&](int i) { tl.selected = i; show(tl.spans[i]); };
+```
+
+| Member | Meaning |
+|--------|---------|
+| `Timeline()` | no lanes, fitted axis, no cursor, nothing selected |
+| `struct Span { double start, end; int lane; Rgb color; bool useColor; std::string label; }` | one span (`Span(start, end, lane, label)`); the label is written on it when it fits; colour default the theme's accent |
+| `std::vector<std::string> lanes` | lane names, drawn in a column on the left |
+| `std::vector<Span> spans` | the data, in any order |
+| `double from, to` | the axis; equal = fitted to the spans |
+| `double cursor` | a marker line (NaN: none) |
+| `int selected` | index into `spans` (-1: none), drawn highlighted |
+| `std::string units` | written after the axis numbers |
+| `std::function<void(int)> onSelect` | a left click on a span |
+| `setRange(a, b)`, `setCursor(c)`, `setUnits(u)` | chainable setters |
+| Widget overrides | `preferredSize` (one row per lane plus the axis), `draw`, `handle` (clicks); not focusable |
 
 ---
 
