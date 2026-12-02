@@ -30,6 +30,7 @@
 #include <string>
 #include <vector>
 
+#include "graphicx/export.h"
 #include "graphicx/maps.h"
 #include "graphicx/testing.h"
 
@@ -220,6 +221,30 @@ int main() {
         for (int i = 0; i < 10; ++i) screen.frame();
         const double close = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t2).count() / 10;
         check(close < per + 5, "zoomed in: lines out of view are skipped by their boxes", str(close) + " ms");
+    }
+    // ---- the diagonal arrows in screenshots (export.cpp draws them; they are the markers' headings)
+    {
+        Surface s(8, 1);
+        Painter p(s);
+        p.text(0, 0, "\xe2\x86\x97\xe2\x86\x98\xe2\x86\x99\xe2\x86\x96", rgb(255, 255, 255), rgb(0, 0, 0));
+        const Image img = screenshot(s, rect(0, 0, 4, 1));
+        const int cw = img.width() / 4;
+        std::vector<std::string> shapes;
+        bool drawn = true;
+        for (int g = 0; g < 4; ++g) {
+            std::string sh;
+            int lit = 0;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = g * cw; x < (g + 1) * cw; ++x) {
+                    const bool on = img.get(x, y).r > 128;
+                    lit += on ? 1 : 0;
+                    sh += on ? '#' : '.';
+                }
+            drawn = drawn && lit > 3;
+            shapes.push_back(sh);
+        }
+        check(drawn && shapes[0] != shapes[1] && shapes[1] != shapes[2] && shapes[2] != shapes[3] && shapes[0] != shapes[3],
+              "screenshots draw the diagonal arrows (four different shapes)");
     }
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

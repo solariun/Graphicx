@@ -319,7 +319,16 @@ void arrow(Canvas& c, const Rect& b, int dir, Rgb fg) {
         case 0: c.line(cx, cy - s, cx, cy + s, fg); c.line(cx, cy - s, cx - h, cy - s + h, fg); c.line(cx, cy - s, cx + h, cy - s + h, fg); break;
         case 1: c.line(cx - s, cy, cx + s, cy, fg); c.line(cx + s, cy, cx + s - h, cy - h, fg); c.line(cx + s, cy, cx + s - h, cy + h, fg); break;
         case 2: c.line(cx, cy - s, cx, cy + s, fg); c.line(cx, cy + s, cx - h, cy + s - h, fg); c.line(cx, cy + s, cx + h, cy + s - h, fg); break;
-        default: c.line(cx - s, cy, cx + s, cy, fg); c.line(cx - s, cy, cx - s + h, cy - h, fg); c.line(cx - s, cy, cx - s + h, cy + h, fg); break;
+        case 3: c.line(cx - s, cy, cx + s, cy, fg); c.line(cx - s, cy, cx - s + h, cy - h, fg); c.line(cx - s, cy, cx - s + h, cy + h, fg); break;
+        default: {  // 4..7: the diagonals, the head at (sx, sy) = up-right, down-right, down-left, up-left
+            const int d = s * 7 / 10 + 1;
+            const int sx = (dir == 4 || dir == 5) ? 1 : -1, sy = (dir == 4 || dir == 7) ? -1 : 1;
+            const int hx = cx + sx * d, hy = cy + sy * d;
+            c.line(cx - sx * d, cy - sy * d, hx, hy, fg);
+            c.line(hx, hy, hx - sx * h, hy, fg);
+            c.line(hx, hy, hx, hy - sy * h, fg);
+            break;
+        }
     }
 }
 
@@ -382,6 +391,10 @@ bool drawShape(Canvas& c, const Rect& b, std::uint32_t ch, Rgb fg) {
         case 0x2191: arrow(c, b, 0, fg); return true;  // ↑
         case 0x2192: arrow(c, b, 1, fg); return true;  // →
         case 0x2193: arrow(c, b, 2, fg); return true;  // ↓
+        case 0x2197: arrow(c, b, 4, fg); return true;  // ↗
+        case 0x2198: arrow(c, b, 5, fg); return true;  // ↘
+        case 0x2199: arrow(c, b, 6, fg); return true;  // ↙
+        case 0x2196: arrow(c, b, 7, fg); return true;  // ↖
         case 0x2194: arrow(c, b, 1, fg); arrow(c, b, 3, fg); return true;  // ↔
         case 0x2195: arrow(c, b, 0, fg); arrow(c, b, 2, fg); return true;  // ↕
         case 0x2713: case 0x2714: case 0x221A: {  // ✓ ✔ √
