@@ -48,6 +48,7 @@
 #include "export.h"
 #include "form.h"
 #include "layout.h"
+#include "maps.h"
 #include "richtext.h"
 #include "testing.h"
 #include "views.h"

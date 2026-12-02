@@ -914,6 +914,7 @@ int main() {
 | `Heatmap` | a grid of values as colours | `setData(columns, rows, values)`, `setValue(column, row, v)` |
 | `Scatter` | points on a square plane (a constellation), coloured by density | `points` (`{x, y}`); `setRange()`, `setReferences()` |
 | `Timeline` | lanes of spans along a time axis; click a span | `lanes`, `spans` (`Span(start, end, lane, label)`); `setRange()`, `setCursor()`, `onSelect` |
+| `MapView` (`maps.h`) | a map with lines, moving markers (arrow, label, trail), range rings; pan and zoom | `setLines()`, `markers`, `setCenter()`, `setSpanKm()`, `setHome()`, `setRings()`, `onSelect` |
 | `LevelMeter` | several level bars stacked (audio L / R) | `set(channel, value, text)` |
 | `Meter` | one level bar | `update(value)` |
 | `Sparkline` | a tiny history graph | `push(value)` |

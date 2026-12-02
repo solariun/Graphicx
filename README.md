@@ -371,6 +371,7 @@ top. Programs with their own loop call `app.dispatch(event)` and
 | `Dropdown`, `SpinBox`, `CheckList`, `TreeView`, `KeyValue` (`controls.h`) | combo box, number with arrows, list of check boxes, tree, aligned properties |
 | `Form` (`form.h`) | labelled fields bound to your variables, laid out by itself |
 | `Heatmap`, `Gauge`, `Scatter`, `Timeline` (`charts.h`) | a grid of values in colour, a dial, a cloud of points (a constellation), lanes of spans along a time axis |
+| `MapView` (`maps.h`) | a map of the earth: coastlines and borders you give it, markers that move live with arrows, labels and trails, range rings, pan and zoom |
 
 Every widget takes its colors from the `Theme`, so every theme works
 everywhere, and everything clickable also works from the keyboard.
@@ -541,6 +542,7 @@ include/graphicx/richtext.h   color markup, RichLabel
 include/graphicx/controls.h   Dropdown, SpinBox, CheckList, TreeView, KeyValue
 include/graphicx/form.h       Form
 include/graphicx/charts.h     Heatmap, Gauge, Scatter, Timeline
+include/graphicx/maps.h       MapView
 include/graphicx/export.h     screenshots, chart images, ImageComposer
 include/graphicx/testing.h    TestScreen
 src/                          implementations (font_data.h: the bitmap fonts)
@@ -550,7 +552,7 @@ docs/                         GUIDE, GRAPHICS, COOKBOOK, ADVANCED, REFERENCE;
                               img/examples: the examples' screenshots
 logos/                        the logo set (see "Logo" below)
 tests/                        test_graphicx, test_ui, test_core, test_views,
-                              test_controls, test_export, test_security (make test)
+                              test_controls, test_export, test_security, test_maps (make test)
 third_party/stb_image.h       image decoder (public domain / MIT, by Sean Barrett)
 ```
 

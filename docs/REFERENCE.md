@@ -43,6 +43,7 @@ Conventions used below:
 - [controls.h](#controlsh): [PopupList](#popuplist), [Dropdown](#dropdown), [SpinBox](#spinbox), [CheckList](#checklist), [TreeNode](#treenode), [TreeView](#treeview), [KeyValue](#keyvalue)
 - [form.h](#formh): [Form](#form)
 - [charts.h](#chartsh): [Heatmap](#heatmap), [Gauge](#gauge), [Scatter](#scatter), [Timeline](#timeline)
+- [maps.h](#mapsh): [MapView](#mapview)
 - [export.h](#exporth): [ScreenshotOptions](#screenshotoptions), [screenshot functions](#screenshot-functions), [ChartImageOptions](#chartimageoptions), [chart export functions](#chart-export-functions), [ImageComposer](#imagecomposer)
 - [testing.h](#testingh): [TestScreen](#testscreen)
 - [tui.h](#tuih)
@@ -67,6 +68,7 @@ Conventions used below:
 | `controls.h` | `gfx::ui` | `Dropdown`, `PopupList`, `SpinBox`, `CheckList`, `TreeView`, `KeyValue` | widgets.h |
 | `form.h` | `gfx::ui` | `Form` | controls.h |
 | `charts.h` | `gfx::ui` | `Heatmap`, `Gauge`, `Scatter`, `Timeline` | widgets.h |
+| `maps.h` | `gfx::ui` | `MapView` | widgets.h |
 | `export.h` | `gfx::ui` | screenshots, `renderImage()`, `ImageComposer` | widgets.h, png |
 | `testing.h` | `gfx::ui` | `TestScreen` | widgets.h |
 | `tui.h` | | includes all of the above except `image_io.h` | |
@@ -2365,6 +2367,62 @@ tl.onSelect = [&](int i) { tl.selected = i; show(tl.spans[i]); };
 | `std::function<void(int)> onSelect` | a left click on a span |
 | `setRange(a, b)`, `setCursor(c)`, `setUnits(u)` | chainable setters |
 | Widget overrides | `preferredSize` (one row per lane plus the axis), `draw`, `handle` (clicks); not focusable |
+
+---
+
+## maps.h
+
+### MapView
+
+A map of the earth in braille dots with things placed on it live: lines in
+latitude / longitude (coastlines, borders, lakes, routes), markers with an
+arrow by heading, a label, a detail line and a trail, range rings around a
+home position with their distances, a dotted grid of meridians and
+parallels on wide views, and a scale bar. The projection is equirectangular
+around the view's centre (longitude scaled by the cosine of its latitude),
+right near the centre from a few km across to the whole world; longitudes
+wrap at ±180°. Lines keep their bounding boxes, so only what is in view is
+drawn; segments are clipped before they are rastered.
+
+```cpp
+gfx::ui::MapView map;
+map.setLines(coast).setHome(52.30, 4.76).setCenter(52.30, 4.76).setSpanKm(400).setRings(50);
+gfx::ui::MapView::Marker m(52.5, 4.9, "KLM1023");
+m.heading = 85;
+m.detail = "FL380 450 kt";
+m.trail.push_back(gfx::ui::MapView::Point(52.45, 4.70));
+map.markers.push_back(m);
+map.onSelect = [&](int i) { show(map.markers[i]); };
+```
+
+Mouse: the wheel zooms keeping the place under the pointer still, a drag
+pans, a click within two cells of a marker selects it (`onSelect`). Keys
+(when focused): arrows pan, `+` / `-` zoom, Home centres on home.
+
+| Member | Meaning |
+|--------|---------|
+| `MapView()` | the whole world (20 000 km tall), centred on 0°, 0°; no home, no rings |
+| `struct Point { double lat, lon; }` | a place in degrees (`Point(lat, lon)`) |
+| `enum class LineStyle { Coast, Border, Water, Route }` | a line's theme colour (dim, fainter, dim towards accent, accent) |
+| `struct Line { std::vector<Point> points; LineStyle style; Rgb color; bool useColor; }` | one polyline |
+| `struct Marker { lat, lon, heading, label, detail, color, useColor, highlight, trail }` | something on the map: `heading` in degrees clockwise from north (NaN: a dot), `highlight` draws it in the theme's bad colour with a bold label (an emergency), `trail` oldest first |
+| `setLines(lines)`, `lines()` | the background lines (their boxes are computed here) |
+| `std::vector<Marker> markers` | drawn in order, the selected one on top |
+| `int selected` | index into `markers` (-1: none), its label always shown |
+| `setCenter(lat, lon)`, `centerLat()`, `centerLon()` | the middle of the view (latitude clamped to ±85°, NaN ignored) |
+| `setSpanKm(km)`, `spanKm()` | the view's height in km (0.5 .. 40 000) |
+| `zoom(factor, x, y)` | closer by `factor` (> 1), keeping cell (x, y) on the same place (x, y < 0: the middle) |
+| `pan(dx, dy)` | moves by cells (dx > 0 shows what is east, dy > 0 what is south) |
+| `setHome(lat, lon)`, `homeLat`, `homeLon` | a `+` there, the rings' centre, Home's target (NaN: none) |
+| `setRings(km)`, `ringKm` | a ring every `km` (0: none; negative: about three rings in view, round numbers) |
+| `bool showLabels, showTrails, showGrid` | marker labels, trails, the grid on views wider than 2000 km (all default true) |
+| `std::string title` | written top-left |
+| `cellOf(lat, lon, x, y)` | where a place is drawn (fractional cells); false outside the widget |
+| `placeAt(x, y, lat, lon)` | the place under a (fractional) cell |
+| `markerAt(x, y)` | the marker nearest a cell within two cells, or -1 |
+| `std::function<void(int)> onSelect` | a click on a marker |
+| `std::function<void()> onViewChange` | after a pan or zoom by the user |
+| Widget overrides | focusable; `preferredSize` (what is offered), `draw`, `handle` |
 
 ---
 
