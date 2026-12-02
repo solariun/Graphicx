@@ -123,8 +123,9 @@ public:
     // key) centres the view on it.  NaN: none.
     MapView& setHome(double lat, double lon);
     double homeLat, homeLon;
-    // Range rings: one every `km` around home (0: none; negative: a spacing
-    // chosen from the zoom, about 4 rings in view).
+    // Range rings (faint dots, at most 8): one every `km` around home (0:
+    // none; negative: a round spacing chosen from the zoom, about three
+    // across half the view).
     MapView& setRings(double km) {
         ringKm = km;
         return *this;

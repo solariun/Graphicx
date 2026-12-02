@@ -332,15 +332,15 @@ void MapView::draw(Painter& p, const Theme& t, bool focused) {
     if (ring < 0) ring = niceStep(spanKm_ / 2 / 3);
     std::vector<std::pair<double, double> > ringLabels;  // (radius km, cell y of its top)
     if (home && ring > 0) {
-        const Rgb rc = lerp(t.background, t.dim, 0.6);
+        const Rgb rc = lerp(t.background, t.dim, 0.4);  // (fainter than any line: the land stays readable)
         double hx, hy;
         project(homeLat, homeLon, hx, hy);
         const double maxR = std::sqrt(static_cast<double>(dw) * dw + static_cast<double>(dh) * dh) * k + std::sqrt((hx - dw / 2.0) * (hx - dw / 2.0) + (hy - dh / 2.0) * (hy - dh / 2.0)) * k;
-        for (int n = 1; n <= 40 && n * ring <= maxR; ++n) {
+        for (int n = 1; n <= 8 && n * ring <= maxR; ++n) {
             const double rDots = n * ring / k;
             const int steps = std::max(48, std::min(8000, static_cast<int>(rDots * 2 * kPi)));
             for (int s = 0; s < steps; ++s) {
-                if (s % 3 == 2) continue;  // dashed
+                if (s % 4) continue;  // dotted, one dot in four
                 const double a = 2 * kPi * s / steps;
                 dots.set(static_cast<int>(std::floor(hx + rDots * std::sin(a))), static_cast<int>(std::floor(hy - rDots * std::cos(a))), rc);
             }
