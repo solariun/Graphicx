@@ -141,6 +141,12 @@ Form& Form::text(const std::string& label, std::string* value, const std::string
     return *this;
 }
 
+Form& Form::password(const std::string& label, std::string* value, const std::string& placeholder) {
+    text(label, value, placeholder);
+    static_cast<TextInput*>(fields_.back().widgets.back())->masked = true;
+    return *this;
+}
+
 Form& Form::number(const std::string& label, int* value, int min, int max, int step) {
     SpinBox& s = own(new SpinBox(std::string(), min, max, value ? *value : min, step));
     s.decimals = 0;

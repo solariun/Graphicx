@@ -274,6 +274,23 @@ void testKeyValue() {
 
 // -------------------------------------------------------------------- Form --
 
+// A password field: what is typed is kept, • is drawn.
+void testFormPassword() {
+    App app;
+    Form f;
+    std::string user = "admin", pass;
+    f.text("User", &user).password("Password", &pass);
+    f.bounds = rect(0, 0, 40, 6);
+    app.add(f);
+    TestScreen screen(app, 44, 8);
+    screen.clickText("Password");
+    screen.type("s3cret");
+    check(pass == "s3cret", "form: the password typed is kept", pass);
+    check(!screen.contains("s3cret") && screen.contains("\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2") &&
+              screen.contains("admin"),
+          "form: a password is drawn as dots, other fields as they are", screen.text());
+}
+
 void testForm() {
     App app;
     std::string name = "radio";
@@ -400,6 +417,34 @@ void testForm() {
 }
 
 // ------------------------------------------------------------------- Table --
+
+// More rows than fit: a scroll bar; the wheel scrolls away from the
+// selection (it is not pulled back); a click on the bar's bottom shows the end.
+void testTableScroll() {
+    App app;
+    Table t;
+    t.addColumn("Row", 10);
+    for (int i = 0; i < 40; ++i) t.rows.push_back(std::vector<std::string>(1, "row" + num(i)));
+    t.bounds = rect(0, 0, 20, 10);  // 7 rows under the header
+    app.add(t);
+    TestScreen screen(app, 24, 12);
+    check(screen.row(2).find("\xE2\x96\x88") != std::string::npos && screen.row(8).find("\xE2\x94\x82") != std::string::npos,
+          "table: a scroll bar when the rows do not fit (thumb at the top)", screen.text());
+    t.selected = 0;
+    screen.wheel(5, 5, true);  // (drawn with the selection in view)
+    for (int k = 0; k < 3; ++k) screen.wheel(5, 5, false);
+    check(!screen.contains("row0 ") && screen.contains("row9"), "table: the wheel scrolls away from the selection", screen.text());
+    screen.click(18, 8);  // the bar's last row
+    check(screen.contains("row39") && !screen.contains("row30"), "table: a click on the bar's end shows the last rows", screen.text());
+    Table few;
+    few.addColumn("Row", 10);
+    few.rows.push_back(std::vector<std::string>(1, "only"));
+    few.bounds = rect(0, 0, 20, 10);
+    App app2;
+    app2.add(few);
+    TestScreen s2(app2, 24, 12);
+    check(s2.row(2).find("\xE2\x96\x88") == std::string::npos, "table: no scroll bar when everything fits");
+}
 
 void testTable() {
     App app;
@@ -577,6 +622,8 @@ int main() {
     testFormButtonWrap();
     testFormSections();
     testTable();
+    testTableScroll();
+    testFormPassword();
     testTabs();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

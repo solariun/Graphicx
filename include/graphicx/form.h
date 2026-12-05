@@ -78,6 +78,8 @@ public:
     // the label column; the variable must outlive the Form.
     // A one-line text field bound to *value.
     Form& text(const std::string& label, std::string* value, const std::string& placeholder = std::string());
+    // A text field drawn as • (a password).
+    Form& password(const std::string& label, std::string* value, const std::string& placeholder = std::string());
     // A whole number from min to max (a SpinBox), bound to *value.
     Form& number(const std::string& label, int* value, int min, int max, int step = 1);
     // A number with `decimals` digits after the point (a SpinBox).

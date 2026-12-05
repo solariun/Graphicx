@@ -1195,7 +1195,7 @@ bool Slider::handle(const Event& e) {
     return false;
 }
 
-TextInput::TextInput(const std::string& ph) : placeholder(ph), maxLength(0), cursor_(0), scroll_(0) {}
+TextInput::TextInput(const std::string& ph) : placeholder(ph), maxLength(0), masked(false), cursor_(0), scroll_(0) {}
 
 namespace {
 
@@ -1233,7 +1233,7 @@ void TextInput::draw(Painter& p, const Theme& t, bool focused) {
         p.text(x, 0, truncate(placeholder, w), t.dim, bg, Italic);
     } else {
         for (size_t i = scroll_; i < cps.size() && static_cast<int>(i - scroll_) < w; ++i)
-            p.put(x + static_cast<int>(i - scroll_), 0, cps[i], t.text, bg);
+            p.put(x + static_cast<int>(i - scroll_), 0, masked ? 0x2022u : cps[i], t.text, bg);  // (•: a password)
     }
     if (focused && app()) app()->setCursor(p.area().x + x + static_cast<int>(cursor_ - scroll_), p.area().y);
 }
@@ -1397,7 +1397,13 @@ bool ListBox::handle(const Event& e) {
 
 Table::Column::Column(const std::string& t, int w, Align a) : title(t), width(w), align(a), sortable(true) {}
 
-Table::Table() : selected(-1), border(true), sortable(true), autoSort(true), sortColumn(-1), sortAscending(true), top_(0) {}
+Table::Table()
+    : selected(-1), border(true), scrollBar(true), sortable(true), autoSort(true), sortColumn(-1), sortAscending(true), top_(0),
+      shownSelected_(-2), barDrag_(false) {}
+
+// Rows that fit under the header.
+int Table::visibleRows() const { return std::max(0, bounds.height - 1 - (border ? 2 : 0)); }
+bool Table::barShown() const { return scrollBar && static_cast<int>(rows.size()) > visibleRows() && visibleRows() > 0; }
 
 void Table::addColumn(const std::string& t, int width, Align align) { columns.push_back(Column(t, width, align)); }
 
@@ -1440,9 +1446,11 @@ int Table::fitWidth(size_t c) const {
 std::vector<Rect> Table::columnRects() const {
     Rect a = rect(0, 0, bounds.width, bounds.height);
     if (border) a = inset(a, 1);
-    if (border && a.width > 2) {  // a column of space inside the frame
+    if (border && a.width > 2) {  // a column of space inside the frame (the scroll bar's)
         a.x += 1;
         a.width -= 2;
+    } else if (!border && barShown() && a.width > 1) {
+        a.width -= 1;  // the scroll bar's column
     }
     std::vector<Size> sizes;
     for (size_t i = 0; i < columns.size(); ++i) {
@@ -1535,10 +1543,11 @@ void Table::draw(Painter& p, const Theme& t, bool focused) {
         }
     }
     int h = a.height - 1, n = static_cast<int>(rows.size());
-    if (selected >= 0) {
+    if (selected >= 0 && selected != shownSelected_) {  // a new selection: into view (else the wheel's scrolling stays)
         if (selected < top_) top_ = selected;
         if (selected >= top_ + h) top_ = selected - h + 1;
     }
+    shownSelected_ = selected;
     top_ = std::max(0, std::min(top_, std::max(0, n - h)));
     for (int r = 0; r < h && top_ + r < n; ++r) {
         int y = a.y + 1 + r;
@@ -1550,6 +1559,10 @@ void Table::draw(Painter& p, const Theme& t, bool focused) {
             p.text(cr, row[c], sel ? t.accentText : t.text, columns[c].align);
         }
     }
+    if (scrollBar && n > h && h > 0) {  // ▐ thumb on │, as the lists
+        const int x = a.right() - 1, thumb = std::max(1, h * h / n), pos = (h - thumb) * top_ / std::max(1, n - h);
+        for (int i = 0; i < h; ++i) p.put(x, a.y + 1 + i, i >= pos && i < pos + thumb ? 0x2588 : 0x2502, t.border);
+    }
 }
 
 bool Table::handle(const Event& e) {
@@ -1560,6 +1573,18 @@ bool Table::handle(const Event& e) {
         int dir;
         if (isWheel(e, dir)) {
             top_ = std::max(0, std::min(top_ - dir * 3, std::max(0, n - h)));
+            return true;
+        }
+        // the scroll bar: a click or a drag on it scrolls there
+        const int barX = bounds.width - (border ? 2 : 1);
+        if (e.action == MouseAction::Release) barDrag_ = false;
+        if (barShown() && e.button == MouseButton::Left &&
+            ((e.action == MouseAction::Press && e.x == barX && e.y >= headerY && e.y < headerY + h) ||
+             (e.action == MouseAction::Drag && barDrag_))) {
+            barDrag_ = true;
+            const int at = std::max(0, std::min(h - 1, e.y - headerY));
+            top_ = h > 1 ? (n - h) * at / (h - 1) : 0;
+            top_ = std::max(0, std::min(top_, std::max(0, n - h)));
             return true;
         }
         if (isPress(e)) {

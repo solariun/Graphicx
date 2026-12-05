@@ -729,6 +729,7 @@ public:
     std::string placeholder;
     std::string label;      // drawn before the field
     size_t maxLength;       // code points (0 = no limit)
+    bool masked;            // a password: drawn as • (default false)
     std::function<bool(std::uint32_t)> accept;  // filter typed characters (optional)
     std::function<void(const std::string&)> onSubmit;  // Enter
     std::function<void()> onCancel;                    // Esc
@@ -793,6 +794,10 @@ public:
     std::vector<std::vector<std::string> > rows;
     int selected;         // selected row (-1 = none)
     bool border;          // rounded frame with the title (default true)
+    // A scroll bar on the right when there are more rows than fit (default
+    // true): in the frame's inner margin, or a column of its own without a
+    // border; a click or drag on it scrolls there.
+    bool scrollBar;
     std::string title;
     std::function<void(int)> onSelect;    // selection moved (row index)
     std::function<void(int)> onActivate;  // Enter / Space / click on the selected row
@@ -835,6 +840,10 @@ private:
     void applySort();
     bool rowLess(int column, const std::vector<std::string>& a, const std::vector<std::string>& b) const;
     int top_;
+    int shownSelected_;  // the selection last brought into view (it is only then, so the wheel can scroll away)
+    bool barDrag_;
+    int visibleRows() const;
+    bool barShown() const;
 };
 
 // A row of tabs.  ←/→ (or a click) select; with `closable`, every tab
