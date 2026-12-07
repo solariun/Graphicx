@@ -34,7 +34,7 @@ Conventions used below:
 - [png.h](#pngh): [encodePng, savePng, zlibCompress](#encodepng-savepng-zlibcompress)
 - [terminal.h](#terminalh): [Size, size, isTerminal](#size-size-isterminal), [Key](#key), [EventType, MouseButton, MouseAction](#eventtype-mousebutton-mouseaction), [Event](#event), [parseEvent, keyName](#parseevent-keyname), [Session](#session)
 - [ui.h](#uih): [Attr](#attr), [Cell](#cell), [UTF-8 helpers](#utf-8-helpers), [Surface](#surface), [Border](#border), [PixelMode](#pixelmode), [Painter](#painter), [DotCanvas](#dotcanvas), [renderLines](#renderlines), [Display](#display), [Extent](#extent), [Size (layout sizes)](#size-layout-sizes), [splitRows, splitColumns, centered](#splitrows-splitcolumns-centered)
-- [widgets.h](#widgetsh): [Widget](#widget), [Tone](#tone), [App](#app), displays: [Label](#label), [Panel](#panel), [Separator](#separator), [StatusBar](#statusbar), [Led](#led), [Spinner](#spinner), [ProgressBar](#progressbar), [Meter](#meter), [Sparkline](#sparkline), [BarChart](#barchart), [Plot](#plot), [Waterfall](#waterfall), [BigText](#bigtext), [ImageView](#imageview); controls: [Button](#button), [Toggle](#toggle), [RadioGroup](#radiogroup), [Slider](#slider), [TextInput](#textinput), [ListBox](#listbox), [Table](#table), [Tabs](#tabs), [Menu](#menu), [Dialog](#dialog)
+- [widgets.h](#widgetsh): [Widget](#widget), [Tone](#tone), [App](#app), displays: [Label](#label), [Panel](#panel), [Separator](#separator), [StatusBar](#statusbar), [Led](#led), [Spinner](#spinner), [ProgressBar](#progressbar), [Meter](#meter), [Sparkline](#sparkline), [BarChart](#barchart), [Plot](#plot), [Waterfall](#waterfall), [BigText](#bigtext), [SegmentDisplay](#segmentdisplay), [ImageView](#imageview); controls: [Button](#button), [Toggle](#toggle), [RadioGroup](#radiogroup), [Slider](#slider), [TextInput](#textinput), [ListBox](#listbox), [Table](#table), [Tabs](#tabs), [Menu](#menu), [Dialog](#dialog)
 - [layout.h](#layouth): [Layout](#layout), [node functions](#node-functions)
 - [actions.h](#actionsh): [KeyChord](#keychord), [Action](#action), [ActionRef](#actionref), [Actions](#actions), [fillMenu](#fillmenu), [Toolbar](#toolbar)
 - [dialogs.h](#dialogsh): [InputDialog](#inputdialog)
@@ -1192,6 +1192,26 @@ freq.font = gfx::Font::Font5x7;  freq.mode = gfx::ui::PixelMode::HalfBlocks;
 | `void measure(int& width, int& height) const` | cells needed |
 | `setText(s)` | chainable |
 | Widget overrides | `preferredSize` (= measure), `draw` |
+
+### SegmentDisplay
+
+Digits as an old seven-segment LCD: dark segments on grey-green glass, the unlit segments
+faintly visible, points between the digits. Always 3 rows high.
+
+```cpp
+gfx::ui::SegmentDisplay dial("  14.074.000");   // ' ' = an unlit digit (its ghost 8 shows)
+dial.digitWidth = 4;
+```
+
+| Member | Meaning |
+|--------|---------|
+| `explicit SegmentDisplay(const std::string& text = "")` | |
+| `std::string text` | digits, `-`, `.`, ` ` (others: unlit) |
+| `int digitWidth` | columns per digit, at least 3 (default 3); each digit also has a gap column, each point two more |
+| `Rgb glass, lit, ghost` | background, lit segments, unlit segments |
+| `int columnsFor(const std::string& s) const` | columns `s` takes |
+| `static int segments(char c)` | bits a (0) … g (6) lit for `c` |
+| Widget overrides | `preferredSize` (= columnsFor(text) x 3), `draw` |
 
 ### ImageView
 

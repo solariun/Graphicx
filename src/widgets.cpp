@@ -993,6 +993,94 @@ void BigText::draw(Painter& p, const Theme& t, bool) {
     p.image(rect(vx0, 0, vx1 - vx0, h), img, mode, Filter::Nearest);
 }
 
+// ---------------------------------------------------------- SegmentDisplay --
+
+namespace {
+
+
+enum { SegA = 1, SegB = 2, SegC = 4, SegD = 8, SegE = 16, SegF = 32, SegG = 64, SegAll = 127 };
+const int kSegRows = 6;  // pixel rows (three cells)
+
+}  // namespace
+
+SegmentDisplay::SegmentDisplay(const std::string& t) : text(t), digitWidth(3), glass(rgb(176, 186, 166)), lit(rgb(28, 34, 30)), ghost(rgb(160, 170, 151)) {}
+
+int SegmentDisplay::segments(char c) {
+    switch (c) {
+    case '0': return SegA | SegB | SegC | SegD | SegE | SegF;
+    case '1': return SegB | SegC;
+    case '2': return SegA | SegB | SegG | SegE | SegD;
+    case '3': return SegA | SegB | SegG | SegC | SegD;
+    case '4': return SegF | SegG | SegB | SegC;
+    case '5': return SegA | SegF | SegG | SegC | SegD;
+    case '6': return SegA | SegF | SegG | SegE | SegC | SegD;
+    case '7': return SegA | SegB | SegC;
+    case '8': return SegAll;
+    case '9': return SegA | SegB | SegC | SegD | SegF | SegG;
+    case '-': return SegG;
+    default: return 0;
+    }
+}
+
+int SegmentDisplay::columnsFor(const std::string& s) const {
+    int digits = 0, points = 0;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '.') ++digits;
+        else ++points;
+    }
+    const int w = digitWidth < 3 ? 3 : digitWidth;
+    return 1 + digits * (w + 1) + points * 2;  // a margin; each digit and the gap after it; a point: two more (glass each side of it)
+}
+
+void SegmentDisplay::draw(Painter& p, const Theme&, bool) {
+    const int W = digitWidth < 3 ? 3 : digitWidth;
+    const int cols = p.width();
+    if (cols <= 0 || p.height() <= 0) return;
+    // 0 glass, 1 ghost, 2 lit.
+    std::vector<unsigned char> px(static_cast<std::size_t>(cols) * kSegRows, 0);
+    auto put = [&](int x, int y, bool on) {
+        if (x < 0 || x >= cols || y < 0 || y >= kSegRows) return;
+        unsigned char& v = px[static_cast<std::size_t>(y) * cols + x];
+        const unsigned char want = on ? 2 : 1;
+        if (want > v) v = want;
+    };
+    int x = 1;  // the next digit's left column
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '.') {  // in the middle of a three-column gap
+            put(x, kSegRows - 1, true);
+            x += 2;
+            continue;
+        }
+        const int s = segments(c);
+        for (int k = x + 1; k < x + W - 1; ++k) {
+            put(k, 1, (s & SegA) != 0);
+            put(k, 3, (s & SegG) != 0);
+            put(k, 5, (s & SegD) != 0);
+        }
+        for (int y = 2; y <= 3; ++y) {
+            put(x, y, (s & SegF) != 0);
+            put(x + W - 1, y, (s & SegB) != 0);
+        }
+        for (int y = 4; y <= 5; ++y) {
+            put(x, y, (s & SegE) != 0);
+            put(x + W - 1, y, (s & SegC) != 0);
+        }
+        x += W + 1;
+    }
+    const Rgb colour[3] = {glass, ghost, lit};
+    p.fill(glass);
+    for (int row = 0; row < 3 && row < p.height(); ++row)
+        for (int x = 0; x < cols; ++x) {
+            Cell* cell = p.cell(x, row);
+            if (!cell) continue;
+            cell->ch = 0x2580;  // ▀
+            cell->fg = colour[px[static_cast<std::size_t>(2 * row) * cols + x]];
+            cell->bg = colour[px[static_cast<std::size_t>(2 * row + 1) * cols + x]];
+            cell->attrs = 0;
+        }
+}
+
 void ImageView::draw(Painter& p, const Theme&, bool) {
     if (image.empty()) return;
     Rect r = p.bounds();

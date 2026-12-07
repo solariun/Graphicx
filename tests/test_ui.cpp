@@ -627,6 +627,17 @@ void testWidgets() {
     int bw, bh;
     big.measure(bw, bh);
     CHECK(bw == 8 && bh == 3);  // 3x5 font in quadrants: 15+1 px wide, 5+1 high
+
+    // SegmentDisplay: "8.1" = margin, 8 (3 + gap), point (2 more), 1 (3 + gap).
+    SegmentDisplay lcd("8.1");
+    CHECK(lcd.columnsFor(lcd.text) == 11 && lcd.preferredSize(80, 3).height == 3);
+    CHECK(SegmentDisplay::segments('8') == 127 && SegmentDisplay::segments('1') == 6 && SegmentDisplay::segments(' ') == 0);
+    Surface ls(11, 3, kBlack);
+    Painter lp(ls);
+    lcd.draw(lp, app.theme(), false);
+    CHECK(ls.at(0, 0).bg == lcd.glass && ls.at(2, 0).bg == lcd.lit);      // margin glass; the 8's top segment lit
+    CHECK(ls.at(5, 2).bg == lcd.lit && ls.at(4, 2).bg == lcd.glass);      // the point, glass beside it
+    CHECK(ls.at(7, 1).fg == lcd.ghost && ls.at(9, 1).fg == lcd.lit);      // the 1: left side a ghost, right side lit
 }
 
 bool sameImage(const gfx::Image& a, const gfx::Image& b) {

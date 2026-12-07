@@ -634,6 +634,26 @@ public:
     void draw(Painter& p, const Theme& t, bool focused);
 };
 
+// Digits as an old seven-segment LCD: dark segments on a grey-green glass,
+// the unlit ones faintly visible ("ghosts"), decimal points between the
+// digits.  Three rows of upper half blocks give six pixel rows (a margin,
+// the top segment, the upper and lower halves); each digit is digitWidth
+// columns plus a gap, a point two more.  Text: digits, '-', '.', and ' '
+// (an unlit digit); other characters are unlit digits too.
+class SegmentDisplay : public Widget {
+public:
+    explicit SegmentDisplay(const std::string& text = std::string());
+    std::string text;
+    int digitWidth;  // columns per digit (at least 3; default 3)
+    Rgb glass, lit, ghost;
+    // Columns `s` takes (a margin each side included).
+    int columnsFor(const std::string& s) const;
+    // The segments a character lights: bit 0 = a (top) ... bit 6 = g (middle).
+    static int segments(char c);
+    Extent preferredSize(int, int) const { return extent(columnsFor(text), 3); }
+    void draw(Painter& p, const Theme& t, bool focused);
+};
+
 class ImageView : public Widget {
 public:
     ImageView() : mode(PixelMode::HalfBlocks), filter(Filter::Box), keepAspect(true) {}
