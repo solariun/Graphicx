@@ -1196,22 +1196,26 @@ freq.font = gfx::Font::Font5x7;  freq.mode = gfx::ui::PixelMode::HalfBlocks;
 ### SegmentDisplay
 
 Digits as an old seven-segment LCD: dark segments on grey-green glass, the unlit segments
-faintly visible, points between the digits. Always 3 rows high.
+faintly visible, points between the digits. Every segment is a separate bar (the corners stay
+glass), as on a real LCD; digits under 5 columns join the corners to stay legible. Any size: `digitWidth` x `digitHeight`; big digits (7 x 7 and more)
+get bars two thick.
 
 ```cpp
 gfx::ui::SegmentDisplay dial("  14.074.000");   // ' ' = an unlit digit (its ghost 8 shows)
-dial.digitWidth = 4;
+dial.digitWidth = 6;
+dial.digitHeight = 5;
 ```
 
 | Member | Meaning |
 |--------|---------|
 | `explicit SegmentDisplay(const std::string& text = "")` | |
 | `std::string text` | digits, `-`, `.`, ` ` (others: unlit) |
-| `int digitWidth` | columns per digit, at least 3 (default 3); each digit also has a gap column, each point two more |
+| `int digitWidth` | columns per digit, at least 3 (default 3); each digit also has a gap column, each point its width plus one |
+| `int digitHeight` | rows, at least 3 (default 3): a margin pixel row on top, the digit under it |
 | `Rgb glass, lit, ghost` | background, lit segments, unlit segments |
 | `int columnsFor(const std::string& s) const` | columns `s` takes |
 | `static int segments(char c)` | bits a (0) … g (6) lit for `c` |
-| Widget overrides | `preferredSize` (= columnsFor(text) x 3), `draw` |
+| Widget overrides | `preferredSize` (= columnsFor(text) x digitHeight), `draw` |
 
 ### ImageView
 

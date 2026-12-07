@@ -636,21 +636,24 @@ public:
 
 // Digits as an old seven-segment LCD: dark segments on a grey-green glass,
 // the unlit ones faintly visible ("ghosts"), decimal points between the
-// digits.  Three rows of upper half blocks give six pixel rows (a margin,
-// the top segment, the upper and lower halves); each digit is digitWidth
-// columns plus a gap, a point two more.  Text: digits, '-', '.', and ' '
-// (an unlit digit); other characters are unlit digits too.
+// digits.  Upper half blocks give two pixel rows per cell: a margin row on
+// top, then the digit, its segments separate bars that never touch (the
+// corners stay glass; digits under 5 columns join them, to stay legible).  Each digit is digitWidth columns by digitHeight
+// rows plus a gap; a point is a dot in a gap of its own.  Big digits (7
+// columns by 7 rows and more) get bars two thick.  Text: digits, '-', '.', and ' ' (an unlit
+// digit); other characters are unlit digits too.
 class SegmentDisplay : public Widget {
 public:
     explicit SegmentDisplay(const std::string& text = std::string());
     std::string text;
-    int digitWidth;  // columns per digit (at least 3; default 3)
+    int digitWidth;   // columns per digit (at least 3; default 3)
+    int digitHeight;  // rows (at least 3; default 3)
     Rgb glass, lit, ghost;
     // Columns `s` takes (a margin each side included).
     int columnsFor(const std::string& s) const;
     // The segments a character lights: bit 0 = a (top) ... bit 6 = g (middle).
     static int segments(char c);
-    Extent preferredSize(int, int) const { return extent(columnsFor(text), 3); }
+    Extent preferredSize(int, int) const { return extent(columnsFor(text), digitHeight < 3 ? 3 : digitHeight); }
     void draw(Painter& p, const Theme& t, bool focused);
 };
 
@@ -777,7 +780,7 @@ public:
     };
     std::vector<Item> items;
     int selected;          // -1 = none
-    bool border;           // frame with title around the list
+    bool border;           // frame with title around the list (without: the rows lie on what is under the list)
     std::string title;
     std::function<void(int)> onSelect;    // selection moved
     std::function<void(int)> onActivate;  // Enter / double click / click on selected

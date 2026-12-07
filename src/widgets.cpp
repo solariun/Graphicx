@@ -997,13 +997,15 @@ void BigText::draw(Painter& p, const Theme& t, bool) {
 
 namespace {
 
-
 enum { SegA = 1, SegB = 2, SegC = 4, SegD = 8, SegE = 16, SegF = 32, SegG = 64, SegAll = 127 };
-const int kSegRows = 6;  // pixel rows (three cells)
+
+// Bars two thick (columns for the sides, pixel rows across) on big digits.
+int barThickness(int w, int h) { return w >= 7 && h >= 7 ? 2 : 1; }
 
 }  // namespace
 
-SegmentDisplay::SegmentDisplay(const std::string& t) : text(t), digitWidth(3), glass(rgb(176, 186, 166)), lit(rgb(28, 34, 30)), ghost(rgb(160, 170, 151)) {}
+SegmentDisplay::SegmentDisplay(const std::string& t)
+    : text(t), digitWidth(3), digitHeight(3), glass(rgb(176, 186, 166)), lit(rgb(28, 34, 30)), ghost(rgb(160, 170, 151)) {}
 
 int SegmentDisplay::segments(char c) {
     switch (c) {
@@ -1029,54 +1031,65 @@ int SegmentDisplay::columnsFor(const std::string& s) const {
         else ++points;
     }
     const int w = digitWidth < 3 ? 3 : digitWidth;
-    return 1 + digits * (w + 1) + points * 2;  // a margin; each digit and the gap after it; a point: two more (glass each side of it)
+    // A margin; each digit and the gap after it; a point and the gap after it.
+    return 1 + digits * (w + 1) + points * (barThickness(w, digitHeight) + 1);
 }
 
 void SegmentDisplay::draw(Painter& p, const Theme&, bool) {
     const int W = digitWidth < 3 ? 3 : digitWidth;
+    const int rows = std::min(p.height(), digitHeight < 3 ? 3 : digitHeight);
     const int cols = p.width();
-    if (cols <= 0 || p.height() <= 0) return;
+    if (cols <= 0 || rows <= 0) return;
+    const int P = 2 * rows;                 // pixel rows
+    const int v = barThickness(W, digitHeight);  // side width (columns)
+    const int t = barThickness(W, rows);         // bar thickness (pixel rows)
+    const int y0 = 1, y1 = P - 1;           // the digit: under a margin row, to the bottom
+    const int gy = y0 + (y1 - y0 + 1 - t) / 2;  // the middle bar's first row
     // 0 glass, 1 ghost, 2 lit.
-    std::vector<unsigned char> px(static_cast<std::size_t>(cols) * kSegRows, 0);
+    std::vector<unsigned char> px(static_cast<std::size_t>(cols) * P, 0);
     auto put = [&](int x, int y, bool on) {
-        if (x < 0 || x >= cols || y < 0 || y >= kSegRows) return;
-        unsigned char& v = px[static_cast<std::size_t>(y) * cols + x];
+        if (x < 0 || x >= cols || y < 0 || y >= P) return;
+        unsigned char& c = px[static_cast<std::size_t>(y) * cols + x];
         const unsigned char want = on ? 2 : 1;
-        if (want > v) v = want;
+        if (want > c) c = want;
+    };
+    auto bar = [&](int xa, int xb, int ya, int yb, bool on) {
+        for (int y = ya; y <= yb; ++y)
+            for (int x = xa; x <= xb; ++x) put(x, y, on);
     };
     int x = 1;  // the next digit's left column
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
-        if (c == '.') {  // in the middle of a three-column gap
-            put(x, kSegRows - 1, true);
-            x += 2;
+        if (c == '.') {  // a dot on the baseline, glass on both sides
+            bar(x, x + v - 1, y1 - t + 1, y1, true);
+            x += v + 1;
             continue;
         }
         const int s = segments(c);
-        for (int k = x + 1; k < x + W - 1; ++k) {
-            put(k, 1, (s & SegA) != 0);
-            put(k, 3, (s & SegG) != 0);
-            put(k, 5, (s & SegD) != 0);
-        }
-        for (int y = 2; y <= 3; ++y) {
-            put(x, y, (s & SegF) != 0);
-            put(x + W - 1, y, (s & SegB) != 0);
-        }
-        for (int y = 4; y <= 5; ++y) {
-            put(x, y, (s & SegE) != 0);
-            put(x + W - 1, y, (s & SegC) != 0);
-        }
+        // Bars between the sides; sides between the bars: the corners stay
+        // glass (small digits, under 5 columns, have no room: the bars
+        // reach over the sides' columns, or the digits would not read).
+        const bool joined = W < 5;
+        const int hx0 = joined ? x : x + v, hx1 = joined ? x + W - 1 : x + W - 1 - v;
+        bar(hx0, hx1, y0, y0 + t - 1, (s & SegA) != 0);
+        bar(hx0, hx1, gy, gy + t - 1, (s & SegG) != 0);
+        bar(hx0, hx1, y1 - t + 1, y1, (s & SegD) != 0);
+        const int up0 = y0 + t, up1 = gy - 1, lo0 = gy + t, lo1 = y1 - t;
+        bar(x, x + v - 1, up0, up1, (s & SegF) != 0);
+        bar(x + W - v, x + W - 1, up0, up1, (s & SegB) != 0);
+        bar(x, x + v - 1, lo0, lo1, (s & SegE) != 0);
+        bar(x + W - v, x + W - 1, lo0, lo1, (s & SegC) != 0);
         x += W + 1;
     }
     const Rgb colour[3] = {glass, ghost, lit};
     p.fill(glass);
-    for (int row = 0; row < 3 && row < p.height(); ++row)
-        for (int x = 0; x < cols; ++x) {
-            Cell* cell = p.cell(x, row);
+    for (int row = 0; row < rows; ++row)
+        for (int cx = 0; cx < cols; ++cx) {
+            Cell* cell = p.cell(cx, row);
             if (!cell) continue;
             cell->ch = 0x2580;  // ▀
-            cell->fg = colour[px[static_cast<std::size_t>(2 * row) * cols + x]];
-            cell->bg = colour[px[static_cast<std::size_t>(2 * row + 1) * cols + x]];
+            cell->fg = colour[px[static_cast<std::size_t>(2 * row) * cols + cx]];
+            cell->bg = colour[px[static_cast<std::size_t>(2 * row + 1) * cols + cx]];
             cell->attrs = 0;
         }
 }
@@ -1429,9 +1442,11 @@ void ListBox::draw(Painter& p, const Theme& t, bool focused) {
         const Item& it = items[static_cast<size_t>(top_ + row)];
         bool sel = top_ + row == selected;
         Rgb fg = sel ? t.accentText : (it.useColor ? it.color : t.text);
-        Rgb bg = sel ? (focused ? t.focus : lerp(t.panel, t.accent, 0.5)) : (border ? t.panel : t.background);
         int y = a.y + row;
-        p.fill(rect(a.x, y, a.width, 1), bg);
+        // Unselected rows: the panel inside the frame; borderless, whatever
+        // is under the list (the panel it sits in, not the screen's black).
+        if (sel) p.fill(rect(a.x, y, a.width, 1), focused ? t.focus : lerp(t.panel, t.accent, 0.5));
+        else if (border) p.fill(rect(a.x, y, a.width, 1), t.panel);
         int rw = it.right.empty() ? 0 : columns(it.right) + 1;
         p.text(rect(a.x + 1, y, textRight - a.x - 1 - rw, 1), it.text, fg, Align::Left, sel ? Bold : Plain);
         if (rw) p.text(textRight - rw, y, it.right, sel ? fg : t.dim);

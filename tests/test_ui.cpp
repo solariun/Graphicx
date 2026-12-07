@@ -628,7 +628,7 @@ void testWidgets() {
     big.measure(bw, bh);
     CHECK(bw == 8 && bh == 3);  // 3x5 font in quadrants: 15+1 px wide, 5+1 high
 
-    // SegmentDisplay: "8.1" = margin, 8 (3 + gap), point (2 more), 1 (3 + gap).
+    // SegmentDisplay: "8.1" = margin, 8 (3 + gap), point (1 + gap), 1 (3 + gap).
     SegmentDisplay lcd("8.1");
     CHECK(lcd.columnsFor(lcd.text) == 11 && lcd.preferredSize(80, 3).height == 3);
     CHECK(SegmentDisplay::segments('8') == 127 && SegmentDisplay::segments('1') == 6 && SegmentDisplay::segments(' ') == 0);
@@ -636,8 +636,24 @@ void testWidgets() {
     Painter lp(ls);
     lcd.draw(lp, app.theme(), false);
     CHECK(ls.at(0, 0).bg == lcd.glass && ls.at(2, 0).bg == lcd.lit);      // margin glass; the 8's top segment lit
+    CHECK(ls.at(1, 0).bg == lcd.lit && ls.at(3, 0).bg == lcd.lit);        // 3 columns: the corners joined (legible)
     CHECK(ls.at(5, 2).bg == lcd.lit && ls.at(4, 2).bg == lcd.glass);      // the point, glass beside it
     CHECK(ls.at(7, 1).fg == lcd.ghost && ls.at(9, 1).fg == lcd.lit);      // the 1: left side a ghost, right side lit
+    // Bigger: 5 rows by 6 columns; 7 by 8 gets bars two thick.
+    SegmentDisplay seg("8");
+    seg.digitWidth = 6;
+    seg.digitHeight = 5;
+    CHECK(seg.columnsFor("8.8") == 1 + 7 + 2 + 7 && seg.preferredSize(80, 9).height == 5);
+    Surface bs(8, 5, kBlack);
+    Painter bp(bs);
+    seg.draw(bp, app.theme(), false);
+    // Pixel rows: 0 margin, 1 a, 2-4 f/b, 5 g, 6-8 e/c, 9 d.
+    CHECK(bs.at(1, 0).bg == lcd.glass && bs.at(2, 0).bg == lcd.lit && bs.at(5, 0).bg == lcd.lit);  // a between the sides
+    CHECK(bs.at(1, 1).fg == lcd.lit && bs.at(1, 2).bg == lcd.glass && bs.at(2, 2).bg == lcd.lit);  // f; the corner glass; g
+    CHECK(bs.at(6, 4).bg == lcd.glass && bs.at(3, 4).bg == lcd.lit && bs.at(6, 3).fg == lcd.lit);  // d; c
+    seg.digitWidth = 8;
+    seg.digitHeight = 7;
+    CHECK(seg.columnsFor("8.8") == 1 + 9 + 3 + 9);
 }
 
 bool sameImage(const gfx::Image& a, const gfx::Image& b) {
