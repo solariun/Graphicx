@@ -291,6 +291,21 @@ void testFormPassword() {
           "form: a password is drawn as dots, other fields as they are", screen.text());
 }
 
+// A prompt reused: after a long text scrolled the field, a short new one
+// must show (not stay scrolled out of sight).
+void testTextInputSetTextScroll() {
+    App app;
+    TextInput in;
+    in.bounds = rect(0, 0, 10, 1);
+    app.add(in);
+    TestScreen screen(app, 12, 2);
+    in.setText("a-very-long-file-name.wav");
+    screen.frame();
+    in.setText("1.840.000");
+    screen.frame();
+    check(screen.contains("1.840.000"), "text input: a short text after a long one shows", screen.text());
+}
+
 void testForm() {
     App app;
     std::string name = "radio";
@@ -624,6 +639,7 @@ int main() {
     testTable();
     testTableScroll();
     testFormPassword();
+    testTextInputSetTextScroll();
     testTabs();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

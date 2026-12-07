@@ -1317,6 +1317,7 @@ std::string fromCodePoints(const std::vector<std::uint32_t>& cps) {
 void TextInput::setText(const std::string& s) {
     text = s;
     cursor_ = codePoints(s).size();
+    scroll_ = 0;  // (an old scroll past the new text would show the field empty; draw() scrolls to the cursor)
 }
 
 void TextInput::draw(Painter& p, const Theme& t, bool focused) {

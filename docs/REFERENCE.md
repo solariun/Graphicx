@@ -2318,6 +2318,7 @@ battery.setZones(30, 15).setReversed().setStyle(gfx::ui::Gauge::Style::Arc);
 | `Gauge& setLabel(const std::string& s)` | under the value |
 | `Gauge& setUnits(const std::string& s)` | after the number (`"%"`, `" dB"`) |
 | `Gauge& setFormat(std::function<std::string(double)> f)` | value, min and max text (default `"%.4g"`) |
+| `Gauge& setNoValue(const std::string& s)` | the text for a NaN value (default `"-"`; field `noValue`) |
 | `Gauge& setShowLimits(bool on = true)` | min and max under the arc (default true) |
 | `Gauge& setStyle(Style s)` | |
 | `Gauge& setSweep(double degrees)` | arc length 30-360 (default 240) |

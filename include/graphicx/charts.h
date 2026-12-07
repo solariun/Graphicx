@@ -277,6 +277,12 @@ public:
         format = f;
         return *this;
     }
+    // The text when the value is NaN (default "-"; e.g. "SWR -" when the
+    // label has no room).
+    Gauge& setNoValue(const std::string& s) {
+        noValue = s;
+        return *this;
+    }
     // Shows min and max under the arc's ends (default true).
     Gauge& setShowLimits(bool on = true) {
         showLimits = on;
@@ -321,6 +327,7 @@ public:
     double warnAt, badAt;     // zone starts (NaN = none)
     bool reversed;            // low values are the bad ones
     std::string label, units;
+    std::string noValue;      // the text for a NaN value (default "-")
     std::function<std::string(double)> format;
     bool showLimits;
     Style style;

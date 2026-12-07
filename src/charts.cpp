@@ -246,6 +246,7 @@ Gauge::Gauge()
       warnAt(nanValue()),
       badAt(nanValue()),
       reversed(false),
+      noValue("-"),
       showLimits(true),
       style(Style::Needle),
       sweep(240),
@@ -254,7 +255,7 @@ Gauge::Gauge()
       color(rgb(255, 255, 255)) {}
 
 std::string Gauge::valueText() const {
-    if (std::isnan(value)) return "-";
+    if (std::isnan(value)) return noValue;
     return (format ? format(value) : formatNumber(value)) + units;
 }
 

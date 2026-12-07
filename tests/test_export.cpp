@@ -473,6 +473,9 @@ void testGauge() {
     check(g.fraction() == 1.0, "fraction clamps to 1");
     g.setValue(std::nan(""));
     check(g.valueText() == "-", "NaN value shows -");
+    g.setValue(std::nan("")).setNoValue("SWR -");
+    screen.frame();
+    check(g.valueText() == "SWR -" && screen.contains("SWR -"), "no value: the text set for it");
     g.setReversed(true).setZones(30, 10);
     check(g.zoneColor(5, t) == t.bad && g.zoneColor(20, t) == t.warn && g.zoneColor(50, t) == t.good, "reversed zones");
     check(g.preferredSize(0, 0).width == 20 && g.preferredSize(0, 0).height == 9, "preferredSize 20 x 9");
