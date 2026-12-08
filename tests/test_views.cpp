@@ -313,6 +313,17 @@ void testRasterView() {
     check(fax.preferredSize(0, 0).height == 2 + 2 && fax.preferredSize(0, 0).width == 4 + 4, "raster: preferredSize",
           num(fax.preferredSize(0, 0).width) + "x" + num(fax.preferredSize(0, 0).height));
 
+    // Any pixel mode: braille dots for the same picture, the same cells.
+    fax.mode = PixelMode::Braille;
+    screen.frame();
+    // (cell row 3 holds the edge between the green rows and those to come)
+    check(screen.at(5, 3).ch > 0x2800 && screen.at(5, 3).ch < 0x28FF, "raster: braille mode draws dots", hexOf(screen.at(5, 3).fg));
+    fax.mode = PixelMode::Dots;
+    screen.frame();
+    check(screen.at(5, 1).ch > 0x2800 && screen.at(5, 1).ch <= 0x28FF && screen.at(5, 1).fg == rgb(0, 255, 0),
+          "raster: dots mode, lit in the picture's colour", hexOf(screen.at(5, 1).fg));
+    fax.mode = PixelMode::HalfBlocks;
+
     fax.clear();
     screen.frame();
     check(fax.empty() && screen.contains("waiting f"), "raster: clear() shows the placeholder again");

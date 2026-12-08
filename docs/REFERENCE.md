@@ -1772,6 +1772,8 @@ gfx::savePng("fax.png", fax.picture(), error);
 | `std::string placeholder` | shown while empty (default `"waiting for a picture..."`) |
 | `size_t maxPixels` | most pixels kept (default `1 << 24`, 16 M): a wider picture is cut, `setRow()` past it is ignored, and `addRow()` on a picture of unknown height drops the oldest rows |
 | `Filter filter` | scaling filter (default Box) |
+| `PixelMode mode` | how pixels become cells (default `HalfBlocks`; any `PixelMode`: the picture keeps the same cells, finer or coarser inside them); `setMode(m)` |
+| `DotOptions dots` | for `PixelMode::Dots` |
 | `setPlaceholder(s)`, `setFilter(f)` | chainable |
 | `RasterView& beginPicture(int width, int height = 0)` | a new empty picture; `height > 0` when known |
 | `RasterView& setRow(int row, const std::vector<std::uint8_t>& rgbBytes)` | row `row` (0 = top); the picture grows to it; without `beginPicture` the first row sets the width |

@@ -1075,12 +1075,13 @@ void SegmentDisplay::draw(Painter& p, const Theme&, bool) {
     const int v = barThickness(W, digitHeight);  // side width (columns)
     const int t = barThickness(W, rows);         // bar thickness (pixel rows)
     // The digit between a margin pixel row above and one below (3 rows: no
-    // room for the one below).  The middle bar is a row thicker when that
-    // keeps the upper and lower sides the same height.
+    // room for the one below).  Every bar the same thickness; a spare row
+    // goes to the lower sides (as on a real display: the lower half a
+    // little taller), never to the middle bar.
     const int y0 = 1, y1 = rows >= 4 ? P - 2 : P - 1;
     const int H = y1 - y0 + 1;
-    const int tm = t + (H - 3 * t) % 2;          // the middle bar's thickness
-    const int gy = y0 + t + (H - 2 * t - tm) / 2;  // its first row
+    const int tm = t;                         // the middle bar's thickness
+    const int gy = y0 + t + (H - 3 * t) / 2;  // its first row
     // 0 glass, 1 ghost, 2 lit.
     std::vector<unsigned char> px(static_cast<std::size_t>(cols) * P, 0);
     auto put = [&](int x, int y, bool on) {

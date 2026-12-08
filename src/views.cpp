@@ -405,6 +405,7 @@ RasterView::RasterView(const std::string& t, Border b)
       placeholder("waiting for a picture..."),
       maxPixels(static_cast<size_t>(1) << 24),
       filter(Filter::Box),
+      mode(PixelMode::HalfBlocks),
       width_(0),
       expected_(0) {}
 
@@ -542,7 +543,7 @@ void RasterView::draw(Painter& p, const Theme& t, bool focused) {
         for (int y = 0; y < have; ++y)
             for (int x = 0; x < width_; ++x) img.set(x, y, pixels_[static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x)]);
         Painter area = p.sub(rect(c.x + (c.width - w) / 2, c.y, w, h));
-        area.image(area.bounds(), img, PixelMode::HalfBlocks, filter);
+        area.image(area.bounds(), img, mode, filter, dots);
         return;
     }
     // Unknown height: fill the width, the newest rows that fit.
@@ -555,7 +556,7 @@ void RasterView::draw(Painter& p, const Theme& t, bool focused) {
         for (int x = 0; x < width_; ++x) img.set(x, y, pixels_[src + static_cast<size_t>(x)]);
     }
     Painter area = p.sub(rect(c.x, c.y, c.width, h));
-    area.image(area.bounds(), img, PixelMode::HalfBlocks, filter);
+    area.image(area.bounds(), img, mode, filter, dots);
 }
 
 bool RasterView::handle(const Event& e) { return handleTitleClick(e); }

@@ -740,11 +740,11 @@ void testWidgets() {
     Surface bs(8, 5, kBlack);
     Painter bp(bs);
     seg.draw(bp, app.theme(), false);
-    // Pixel rows: 0 margin, 1 a, 2-3 f/b, 4-5 g, 6-7 e/c, 8 d, 9 margin.
+    // Pixel rows: 0 margin, 1 a, 2-3 f/b, 4 g (as thin as a and d), 5-7 e/c, 8 d, 9 margin.
     CHECK(bs.at(1, 0).bg == lcd.glass && bs.at(2, 0).bg == lcd.lit && bs.at(5, 0).bg == lcd.lit);  // a between the sides
-    CHECK(bs.at(1, 1).fg == lcd.lit && bs.at(1, 2).fg == lcd.glass && bs.at(2, 2).fg == lcd.lit && bs.at(2, 2).bg == lcd.lit);  // f; the corner glass; g (2 thick)
+    CHECK(bs.at(1, 1).fg == lcd.lit && bs.at(1, 2).fg == lcd.glass && bs.at(2, 2).fg == lcd.lit && bs.at(2, 2).bg == lcd.glass);  // f; the corner glass; g (1 thick)
     CHECK(bs.at(3, 4).fg == lcd.lit && bs.at(3, 4).bg == lcd.glass && bs.at(6, 3).fg == lcd.lit);  // d, the margin under it; c
-    CHECK(bs.at(1, 1).bg == lcd.lit && bs.at(1, 3).fg == lcd.lit && bs.at(1, 3).bg == lcd.lit);  // the sides as high above as below (2 rows)
+    CHECK(bs.at(1, 1).bg == lcd.lit && bs.at(1, 2).bg == lcd.lit && bs.at(1, 3).fg == lcd.lit && bs.at(1, 3).bg == lcd.lit);  // sides: 2 rows above, the spare row below (3)
     // A unit on the glass after the digits, on the last row.
     seg.unit = "MHz";
     CHECK(seg.columnsFor("8") == 1 + 7 + 3 + 1);

@@ -279,9 +279,12 @@ public:
     std::string placeholder;  // shown dimmed while empty (default "waiting for a picture...")
     size_t maxPixels;         // most pixels kept (default 1 << 24); width x rows never exceeds it
     Filter filter;            // scaling filter (default Filter::Box: smooth reduction)
+    PixelMode mode;           // how pixels become cells (default HalfBlocks; any PixelMode)
+    DotOptions dots;          // for PixelMode::Dots
 
     RasterView& setPlaceholder(const std::string& s) { placeholder = s; return *this; }
     RasterView& setFilter(Filter f) { filter = f; return *this; }
+    RasterView& setMode(PixelMode m) { mode = m; return *this; }
 
     // Starts a new, empty picture `width` pixels wide; `height` > 0 when the
     // final height is known (the whole picture is then drawn to scale).
