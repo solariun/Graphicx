@@ -239,6 +239,61 @@ void testPixelModes() {
     CHECK(s.at(0, 0).ch == ' ' && s.at(0, 0).bg == kRed);
 }
 
+void testDotsMode() {
+    using gfx::ui::Dither;
+    using gfx::ui::DotOptions;
+    using gfx::ui::PixelMode;
+    const gfx::Rgb blue = gfx::rgb(10, 20, 200), panel = gfx::rgb(30, 30, 30);
+    // White left column, black right: dots on the left only, in white; the
+    // background stays the panel's.
+    gfx::Image img(2, 4, kBlack);
+    for (int y = 0; y < 4; ++y) img.set(0, y, kWhite);
+    gfx::ui::Surface s(2, 1, panel);
+    gfx::ui::Painter p(s);
+    DotOptions hard;
+    hard.dither = Dither::None;
+    p.image(rect(0, 0, 1, 1), img, PixelMode::Dots, gfx::Filter::Nearest, hard);
+    CHECK(s.at(0, 0).ch == 0x2800 + 0x47);
+    CHECK(s.at(0, 0).fg == kWhite && s.at(0, 0).bg == panel);
+    // Inverted: the dark column lights.
+    hard.invert = true;
+    p.image(rect(0, 0, 1, 1), img, PixelMode::Dots, gfx::Filter::Nearest, hard);
+    CHECK(s.at(0, 0).ch == 0x2800 + 0xB8 && s.at(0, 0).bg == panel);
+    // All black: an empty cell over the panel (what was there is cleared).
+    p.image(rect(0, 0, 1, 1), gfx::Image(2, 4, kBlack), PixelMode::Dots, gfx::Filter::Nearest);
+    CHECK(s.at(0, 0).ch == ' ' && s.at(0, 0).bg == panel);
+    // The dot colour is the lit pixels' own.
+    p.image(rect(0, 0, 1, 1), gfx::Image(2, 4, blue), PixelMode::Dots, gfx::Filter::Nearest, DotOptions());
+    CHECK(s.at(0, 0).fg == blue);
+    // Mid grey: about half the dots, by either dither; white: all, black: none.
+    const int kW = 16, kH = 8;
+    for (int d = 0; d < 2; ++d) {
+        DotOptions o;
+        o.dither = d == 0 ? Dither::Ordered : Dither::Diffuse;
+        gfx::ui::Surface g(kW, kH, panel);
+        gfx::ui::Painter gp(g);
+        gp.image(rect(0, 0, kW, kH), gfx::Image(kW * 2, kH * 4, gfx::rgb(128, 128, 128)), PixelMode::Dots, gfx::Filter::Nearest, o);
+        int lit = 0;
+        for (int y = 0; y < kH; ++y)
+            for (int x = 0; x < kW; ++x) {
+                const std::uint32_t c = g.at(x, y).ch;
+                if (c >= 0x2800 && c <= 0x28FF)
+                    for (unsigned b = c - 0x2800; b; b >>= 1) lit += static_cast<int>(b & 1);
+            }
+        const int all = kW * kH * 8;
+        CHECK(lit > all * 2 / 5 && lit < all * 3 / 5);
+        gp.image(rect(0, 0, kW, kH), gfx::Image(kW * 2, kH * 4, kWhite), PixelMode::Dots, gfx::Filter::Nearest, o);
+        CHECK(g.at(3, 3).ch == 0x28FF);
+        gp.image(rect(0, 0, kW, kH), gfx::Image(kW * 2, kH * 4, kBlack), PixelMode::Dots, gfx::Filter::Nearest, o);
+        CHECK(g.at(3, 3).ch == ' ');
+    }
+    // Partly off the surface (and a huge r): only the visible cells drawn.
+    gfx::ui::Surface small(4, 2, panel);
+    gfx::ui::Painter sp(small);
+    sp.image(rect(-100000, -3, 200000, 9), gfx::Image(64, 64, kWhite), PixelMode::Dots);
+    CHECK(small.at(0, 0).ch == 0x28FF && small.at(3, 1).ch == 0x28FF);
+}
+
 void testDotCanvas() {
     gfx::ui::DotCanvas d(3, 2);
     CHECK(d.dotWidth() == 6 && d.dotHeight() == 8);
@@ -538,6 +593,44 @@ void testWidgets() {
         }
     }
 
+    // Plot::Style::Dots: a halftone of dots under the line (denser higher
+    // up), nothing above it, the background untouched, the line's cell in
+    // the line's colour.
+    {
+        const gfx::Theme th = gfx::theme("amber");
+        Plot sp;
+        sp.showAxes = sp.showGrid = false;
+        sp.bounds = rect(0, 0, 10, 8);
+        sp.xMin = 0;
+        sp.xMax = 1;
+        sp.yMin = 0;
+        sp.yMax = 1;
+        sp.style = Plot::Style::Dots;
+        std::vector<double> y(20, 0.2);
+        for (int i = 10; i < 20; ++i) y[static_cast<size_t>(i)] = 1.0;  // high on the right
+        sp.series.push_back(Plot::Series(y, true));
+        Surface ss(10, 8, th.background);
+        Painter p2(ss);
+        sp.draw(p2, th, false);
+        bool bgKept = true;
+        for (int yy = 0; yy < 8; ++yy)
+            for (int xx = 0; xx < 10; ++xx) bgKept = bgKept && ss.at(xx, yy).bg == th.background;
+        CHECK(bgKept);
+        CHECK(ss.at(2, 1).ch == ' ');  // above the low line: nothing
+        CHECK(ss.at(7, 0).fg == th.accent);  // the line's own cell
+        int upper = 0, lower = 0;  // dots lit under the high line: rows 1-3 and 5-7
+        for (int xx = 5; xx < 10; ++xx)
+            for (int yy = 1; yy < 8; ++yy) {
+                const std::uint32_t c = ss.at(xx, yy).ch;
+                if (c < 0x2800 || c > 0x28FF || yy == 4) continue;
+                int bits = 0;
+                for (unsigned b2 = c - 0x2800; b2; b2 >>= 1) bits += static_cast<int>(b2 & 1);
+                (yy < 4 ? upper : lower) += bits;
+            }
+        CHECK(upper > lower && lower > 0);
+        CHECK(ss.at(7, 6).fg != th.accent && ss.at(7, 6).ch != ' ');  // halftone dots: dimmer than the line
+    }
+
     // Plot::Style::Ascii: plain characters for the line (no braille), | on
     // a steep step, and the glow under it in the background.
     {
@@ -744,6 +837,7 @@ int main() {
     testUtf8();
     testPainter();
     testPixelModes();
+    testDotsMode();
     testDotCanvas();
     testDisplay();
     testLayout();

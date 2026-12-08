@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace gfx {
 namespace ui {
@@ -508,12 +509,13 @@ void Painter::columnBar(const Rect& r, double fraction, Rgb fg, Rgb bg) {
 void pixelsPerCell(PixelMode mode, int& across, int& down) {
     switch (mode) {
         case PixelMode::Quadrants: across = 2; down = 2; break;
-        case PixelMode::Braille: across = 2; down = 4; break;
+        case PixelMode::Braille:
+        case PixelMode::Dots: across = 2; down = 4; break;
         default: across = 1; down = 2; break;
     }
 }
 
-void Painter::image(const Rect& r, const Image& img, PixelMode mode, Filter filter) {
+void Painter::image(const Rect& r, const Image& img, PixelMode mode, Filter filter, const DotOptions& dots) {
     if (r.empty() || img.empty()) return;
     // Only the cells that can show are computed (r may be far larger than
     // the surface), with 64-bit arithmetic for the pixel spans.
@@ -554,6 +556,68 @@ void Painter::image(const Rect& r, const Image& img, PixelMode mode, Filter filt
             return rgb(static_cast<std::uint8_t>(rr / n), static_cast<std::uint8_t>(gg / n), static_cast<std::uint8_t>(bb / n));
         }
     } sample = {img, pw, ph, filter};
+
+    if (mode == PixelMode::Dots) {
+        // The visible cells' dots at once (diffusion carries the error from
+        // dot to dot); the dot screen keeps its place in r, so it does not
+        // crawl when r is partly off screen.
+        const int ox = vis.x - r.x, oy = vis.y - r.y;
+        const int dw = vis.width * 2, dh = vis.height * 4;
+        std::vector<Rgb> col(static_cast<size_t>(dw) * dh);
+        std::vector<float> lum(col.size());
+        for (int y = 0; y < dh; ++y)
+            for (int x = 0; x < dw; ++x) {
+                const size_t i = static_cast<size_t>(y) * dw + x;
+                col[i] = sample(static_cast<long long>(ox) * 2 + x, static_cast<long long>(oy) * 4 + y);
+                const int b = brightness(col[i]);
+                lum[i] = static_cast<float>(dots.invert ? 255 - b : b);
+            }
+        static const int kBayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+        const float cut = static_cast<float>(std::max(0, std::min(255, dots.threshold)));
+        std::vector<std::uint8_t> on(col.size(), 0);
+        for (int y = 0; y < dh; ++y)
+            for (int x = 0; x < dw; ++x) {
+                const size_t i = static_cast<size_t>(y) * dw + x;
+                const float v = lum[i];
+                if (dots.dither == Dither::Ordered) {
+                    // The cut moved by the pattern over a full step (+-127):
+                    // black stays empty, white full, mid-tones a screen.
+                    const float t = (kBayer[(oy * 4 + y) & 3][(ox * 2 + x) & 3] + 0.5f) / 16.0f - 0.5f;
+                    on[i] = v > cut + t * 255 ? 1 : 0;
+                } else if (dots.dither == Dither::Diffuse) {
+                    on[i] = v >= cut ? 1 : 0;
+                    const float err = v - (on[i] ? 255.0f : 0.0f);
+                    if (x + 1 < dw) lum[i + 1] += err * 7 / 16;
+                    if (y + 1 < dh) {
+                        const size_t d = i + static_cast<size_t>(dw);
+                        if (x > 0) lum[d - 1] += err * 3 / 16;
+                        lum[d] += err * 5 / 16;
+                        if (x + 1 < dw) lum[d + 1] += err * 1 / 16;
+                    }
+                } else {
+                    on[i] = v >= cut ? 1 : 0;
+                }
+            }
+        for (int cy = 0; cy < vis.height; ++cy)
+            for (int cx = 0; cx < vis.width; ++cx) {
+                std::uint32_t bits = 0;
+                unsigned rr = 0, gg = 0, bb = 0, n = 0;
+                for (int row = 0; row < 4; ++row)
+                    for (int c = 0; c < 2; ++c) {
+                        const size_t i = static_cast<size_t>(cy * 4 + row) * dw + cx * 2 + c;
+                        if (!on[i]) continue;
+                        bits |= kBrailleBit[row][c];
+                        rr += col[i].r;
+                        gg += col[i].g;
+                        bb += col[i].b;
+                        ++n;
+                    }
+                const int x = vis.x + cx, y = vis.y + cy;  // (local: vis is local to this painter)
+                if (n == 0) put(x, y, ' ', rgb(255, 255, 255));
+                else put(x, y, 0x2800 + bits, rgb(static_cast<std::uint8_t>(rr / n), static_cast<std::uint8_t>(gg / n), static_cast<std::uint8_t>(bb / n)));
+            }
+        return;
+    }
 
     static const char kRamp[] = " .:-=+*#%@";
     Rgb px[8];
@@ -603,6 +667,7 @@ void Painter::image(const Rect& r, const Image& img, PixelMode mode, Filter filt
                     put(x, y, 0x2800 + bits, averageOf(px, bright, 8, true), averageOf(px, bright, 8, false));
                     break;
                 }
+                case PixelMode::Dots: break;  // (drawn above)
             }
         }
     }

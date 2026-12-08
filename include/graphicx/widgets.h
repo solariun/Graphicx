@@ -526,7 +526,10 @@ public:
     // cell, | joining steep steps), for terminals and fonts without
     // braille; the glow is the cells' background as in Shaded.  AsciiLine:
     // the ASCII line alone, the background untouched (as Line for braille).
-    enum class Style { AsSeries, Line, Filled, Shaded, Ascii, AsciiLine };
+    // Dots: the thin dotted line over a halftone of braille dots for every
+    // series that has fill (a 4 x 4 Bayer screen, denser and brighter
+    // higher up, as a fastfetch logo), the background untouched.
+    enum class Style { AsSeries, Line, Filled, Shaded, Ascii, AsciiLine, Dots };
     Style style;
     // Marker labels on the bottom row instead of the top one.  When labels
     // and spans would share a row, the labels move one row inwards.
@@ -665,6 +668,7 @@ public:
     PixelMode mode;
     Filter filter;
     bool keepAspect;
+    DotOptions dots;  // PixelMode::Dots: threshold, dithering, invert
     void draw(Painter& p, const Theme& t, bool focused);
 };
 

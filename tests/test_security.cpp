@@ -494,6 +494,7 @@ void testPictures() {
     Painter p(s);
     double t0 = seconds();
     for (int k = 0; k < 5; ++k) p.image(p.bounds(), big, PixelMode::Braille, Filter::Box);
+    for (int k = 0; k < 5; ++k) p.image(p.bounds(), big, PixelMode::Dots, Filter::Box);
     check(seconds() - t0 < 5, "Painter::image: cost bounded by the cells, not the picture size", std::to_string(seconds() - t0) + " s");
     t0 = seconds();
     p.image(rect(-1000000000, -1000000000, 2000000000, 2000000000), big, PixelMode::Quadrants, Filter::Box);

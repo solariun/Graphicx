@@ -166,7 +166,23 @@ enum class PixelMode {
     HalfBlocks,  // ▀ with two colors: 1x2 pixels per cell (default, best color)
     Quadrants,   // ▖▗▘▝▚... two colors: 2x2 pixels per cell
     Braille,     // ⠿ dots, two colors: 2x4 pixels per cell (finest detail)
-    Ascii        // characters by brightness, colored: 1x2 pixels per cell
+    Ascii,       // characters by brightness, colored: 1x2 pixels per cell
+    Dots         // ⠿ dots only, 2x4 per cell, the background left as it is:
+                 // a dot where the picture is bright (one cut for the whole
+                 // picture, dithered; DotOptions), coloured by its pixels
+                 // (a fastfetch-style logo)
+};
+// How PixelMode::Dots lights a dot.
+enum class Dither {
+    None,     // a dot where the pixel is at least the threshold: hard edges
+    Ordered,  // a 4 x 4 Bayer pattern: mid-tones as a steady dot screen (default)
+    Diffuse   // Floyd-Steinberg error diffusion: the finest shades, grainy
+};
+struct DotOptions {
+    DotOptions() : threshold(128), dither(Dither::Ordered), invert(false) {}
+    int threshold;  // 0..255: the brightness a dot needs (Dither::None) or the mid-tone
+    Dither dither;
+    bool invert;    // dots where the picture is dark (a dark logo on white)
 };
 // Pixels per cell for a mode (columns x rows of pixels).
 void pixelsPerCell(PixelMode mode, int& across, int& down);
@@ -225,7 +241,9 @@ public:
     void shadow(const Rect& r);
 
     // ---- pictures: `image` scaled into r (in cells) with the given mode.
-    void image(const Rect& r, const Image& image, PixelMode mode = PixelMode::HalfBlocks, Filter filter = Filter::Box);
+    // PixelMode::Dots uses `dots`; the other modes ignore it.
+    void image(const Rect& r, const Image& image, PixelMode mode = PixelMode::HalfBlocks, Filter filter = Filter::Box,
+               const DotOptions& dots = DotOptions());
 
     // ---- horizontal bar with 1/8-cell resolution: `fraction` 0..1 of r's
     // width filled with fg over bg (progress bars, meters).

@@ -635,6 +635,9 @@ How `Painter::image` turns pixels into cells.
 | `PixelMode::Quadrants` | 2 x 2 | quadrant blocks, two colours |
 | `PixelMode::Braille` | 2 x 4 | braille dots, two colours (finest detail) |
 | `PixelMode::Ascii` | 1 x 2 | characters by brightness, coloured |
+| `PixelMode::Dots` | 2 x 4 | braille dots only, the background left as it is: a dot where the picture is bright (one cut for the whole picture, dithered), coloured by the cell's lit pixels; the fastfetch-logo look (`DotOptions`) |
+| `enum class Dither { None, Ordered, Diffuse }` | how `Dots` lights a dot: a hard cut; a 4 x 4 Bayer screen (default); Floyd-Steinberg error diffusion |
+| `struct DotOptions { int threshold = 128; Dither dither = Ordered; bool invert = false; }` | the brightness cut (0-255, the mid-tone when dithered), the dithering, and dots on the dark parts instead (a dark logo on white) |
 | `void pixelsPerCell(PixelMode mode, int& across, int& down)` | pixels per cell for a mode |
 
 ### Painter
@@ -679,7 +682,7 @@ gfx::ui::Painter inner = p.sub(gfx::rect(1, 1, 38, 8));
 | `void box(const Rect& r, Rgb fg, Border border = Border::Single, const std::string& title = std::string(), Align titleAlign = Align::Left, std::uint8_t titleAttrs = Bold)` | a frame on the edge of r, optional title (`" Title "` looks best) |
 | `void panel(const Rect& r, Rgb fg, Rgb bg, Border border = Border::Rounded, const std::string& title = std::string())` | frame plus background |
 | `void shadow(const Rect& r)` | darkens the cells right of and below r |
-| `void image(const Rect& r, const Image& image, PixelMode mode = PixelMode::HalfBlocks, Filter filter = Filter::Box)` | a picture scaled into r (cells) |
+| `void image(const Rect& r, const Image& image, PixelMode mode = PixelMode::HalfBlocks, Filter filter = Filter::Box, const DotOptions& dots = DotOptions())` | a picture scaled into r (cells); `dots` is for `PixelMode::Dots` only |
 | `void bar(const Rect& r, double fraction, Rgb fg, Rgb bg)` | horizontal bar, `fraction` 0-1 of r filled, 1/8-cell resolution |
 | `void columnBar(const Rect& r, double fraction, Rgb fg, Rgb bg)` | vertical bar from the bottom, 1/8-cell resolution |
 
@@ -1126,8 +1129,8 @@ plot.onMouse = [&](double x, double y, const gfx::ui::Event& e) { tune(x); };
 | `std::vector<Span> spans` | one row at the top of the plot area: each span its colour, its label centred when it fits (black or white ink by the colour's luminance); later spans over earlier ones; drawn under the markers (a band plan) |
 | `bool spansAtBottom` | the strip on the bottom row instead (default false) |
 | `bool markerLabelsAtBottom` | marker labels on the bottom row (default false); a label moves one row inwards when the strip is on its edge |
-| `enum class Style { AsSeries, Line, Filled, Shaded, Ascii, AsciiLine }` | how the series are drawn (below) |
-| `Style style` | `AsSeries` (default): each series by its `fill`; `Line`: every series a thin dotted line; `Filled`: every series filled with dots; `Shaded`: a thin dotted line over a soft glow of its own colour for series with `fill` (the cells' background, only under the line, 45 % of the colour at the top of the plot to 5 % at the floor, blended into the theme); `Ascii`: the same glow under a plain ASCII line (`'` `-` `_` by the height in the cell, `|` on steep steps; no braille); `AsciiLine`: the ASCII line alone, background untouched |
+| `enum class Style { AsSeries, Line, Filled, Shaded, Ascii, AsciiLine, Dots }` | how the series are drawn (below) |
+| `Style style` | `AsSeries` (default): each series by its `fill`; `Line`: every series a thin dotted line; `Filled`: every series filled with dots; `Shaded`: a thin dotted line over a soft glow of its own colour for series with `fill` (the cells' background, only under the line, 45 % of the colour at the top of the plot to 5 % at the floor, blended into the theme); `Ascii`: the same glow under a plain ASCII line (`'` `-` `_` by the height in the cell, `|` on steep steps; no braille); `AsciiLine`: the ASCII line alone, background untouched; `Dots`: the thin dotted line over a halftone of braille dots for every series with fill (a 4 x 4 Bayer screen, denser and brighter higher up), the background untouched |
 | `double xMin, xMax` | x range (default 0, 1) |
 | `double yMin, yMax` | y range; equal = automatic (default 0, 0) |
 | `bool showAxes, showGrid` | axis labels left and bottom; grid lines (default true) |
@@ -1227,6 +1230,7 @@ dial.digitHeight = 5;
 | `PixelMode mode` | default HalfBlocks |
 | `Filter filter` | default Box |
 | `bool keepAspect` | keep the proportions, centred (default true) |
+| `DotOptions dots` | for `PixelMode::Dots`: threshold, dithering, invert |
 | Widget overrides | `draw` |
 
 ### Button

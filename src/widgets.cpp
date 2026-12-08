@@ -616,6 +616,14 @@ const double kGlowTop = 0.45;
 const double kGlowBottom = 0.05;
 const int kDotRows = 4;  // braille dots per cell, vertically
 
+// Plot::Style::Dots: the share of dots lit under the line (at the top of the
+// plot and at the floor) and how much of the line's colour they take.
+const double kHalftoneTop = 0.55;
+const double kHalftoneBottom = 0.10;
+const double kHalftoneInkTop = 0.85;
+const double kHalftoneInkBottom = 0.35;
+const int kBayer4[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
 // Plot::Style::Ascii: the characters for a value high, in the middle and
 // low inside its cell, and the one joining rows.
 const char kAsciiHigh = '\'';
@@ -700,7 +708,11 @@ void Plot::draw(Painter& p, const Theme& t, bool) {
         Rgb color = se.useColor ? se.color : t.accent;
         const bool ascii = style == Style::Ascii || style == Style::AsciiLine;
         const bool glow = (style == Style::Shaded || style == Style::Ascii) && se.fill;
+        const bool halftone = style == Style::Dots && se.fill;
         std::vector<int> top(glow ? static_cast<size_t>(a.width) : 0, -1);  // the lower of a cell's two dots
+        // Dots: the line's dot rows (-1: no data), drawn after the halftone
+        // so the line keeps its own colour in the cells they share.
+        std::vector<int> lineY(halftone ? static_cast<size_t>(dw) : 0, -1);
         int prevY = -1;
         size_t n = se.y.size();
         if (ascii) drawAsciiSeries(p, a, se, lo, hi, color, glow ? &top : 0);
@@ -723,9 +735,27 @@ void Plot::draw(Painter& p, const Theme& t, bool) {
             const bool filled = style == Style::Filled || (style == Style::AsSeries && se.fill);
             if (filled) dots.column(dx, y, dh - 1, lerp(t.background, color, 0.35));
             if (glow) top[static_cast<size_t>(dx / 2)] = std::max(top[static_cast<size_t>(dx / 2)], y);
+            if (halftone) {
+                lineY[static_cast<size_t>(dx)] = y;
+                for (int yy = y + 1; yy < dh; ++yy) {
+                    const double f = dh > 1 ? static_cast<double>(yy) / (dh - 1) : 1.0;
+                    const double share = kHalftoneTop + (kHalftoneBottom - kHalftoneTop) * f;
+                    if ((kBayer4[yy & 3][dx & 3] + 0.5) / 16.0 < share)
+                        dots.set(dx, yy, lerp(t.background, color, kHalftoneInkTop + (kHalftoneInkBottom - kHalftoneInkTop) * f));
+                }
+                prevY = y;
+                continue;
+            }
             if (prevY >= 0) dots.line(dx - 1, prevY, dx, y, color);
             else dots.set(dx, y, color);
             prevY = y;
+        }
+        for (int dx = 0; dx < static_cast<int>(lineY.size()); ++dx) {
+            const int y = lineY[static_cast<size_t>(dx)];
+            if (y < 0) continue;
+            const int py = dx > 0 ? lineY[static_cast<size_t>(dx - 1)] : -1;
+            if (py >= 0) dots.line(dx - 1, py, dx, y, color);
+            else dots.set(dx, y, color);
         }
         // The glow: the cells wholly under the line (never one the line
         // crosses, so it never shows above the dots), their background
@@ -1111,7 +1141,7 @@ void ImageView::draw(Painter& p, const Theme&, bool) {
         int w = std::max(1, static_cast<int>(image.width() * s / across)), h = std::max(1, static_cast<int>(image.height() * s / down));
         r = centered(r, w, h);
     }
-    p.image(r, image, mode, filter);
+    p.image(r, image, mode, filter, dots);
 }
 
 // ---------------------------------------------------------------- controls --
