@@ -648,8 +648,9 @@ public:
     std::string text;
     int digitWidth;   // columns per digit (at least 3; default 3)
     int digitHeight;  // rows (at least 3; default 3)
+    std::string unit; // text on the glass after the digits, on the last row ("MHz"; default none)
     Rgb glass, lit, ghost;
-    // Columns `s` takes (a margin each side included).
+    // Columns `s` takes (a margin each side and the unit included).
     int columnsFor(const std::string& s) const;
     // The segments a character lights: bit 0 = a (top) ... bit 6 = g (middle).
     static int segments(char c);
@@ -675,10 +676,12 @@ public:
     std::string label;
     bool active;     // drawn highlighted (toggle buttons, mode selectors)
     bool brackets;   // "[ label ]" (default) or plain " label "
+    bool padded;     // plain: a space each side (default true); false: the label alone ("[-]")
+    bool solid;      // a button's colour even when idle (the accent, toned down; default false)
     std::function<void()> onPress;
     Button& setLabel(const std::string& s) { label = s; return *this; }
     Button& setOnPress(std::function<void()> f) { onPress = f; return *this; }
-    Extent preferredSize(int, int) const { return extent(columns(label) + (brackets ? 4 : 2), 1); }
+    Extent preferredSize(int, int) const { return extent(columns(label) + (brackets ? 4 : padded ? 2 : 0), 1); }
     bool focusable() const { return enabled; }
     void draw(Painter& p, const Theme& t, bool focused);
     bool handle(const Event& e);

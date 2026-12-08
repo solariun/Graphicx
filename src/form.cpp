@@ -291,6 +291,13 @@ bool Form::sectionOpen(const std::string& title) const {
     return false;
 }
 
+std::vector<std::string> Form::sectionTitles() const {
+    std::vector<std::string> titles;
+    for (size_t i = 0; i < fields_.size(); ++i)
+        if (fields_[i].kind == Separator_ && fields_[i].section) titles.push_back(fields_[i].text);
+    return titles;
+}
+
 Form& Form::note(const std::string& text) {
     Field& f = addField(Note_, std::string());
     f.text = text;

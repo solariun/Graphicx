@@ -107,6 +107,8 @@ public:
     // whether it is open.
     bool setSectionOpen(const std::string& title, bool open);
     bool sectionOpen(const std::string& title) const;
+    // Every collapsible section's title, top to bottom (for "open all" / "close all").
+    std::vector<std::string> sectionTitles() const;
     // Called when a click opened or closed a section.
     std::function<void(const std::string& title, bool open)> onSectionToggle;
     // Help text under the fields' column, word-wrapped, dim.

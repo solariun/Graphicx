@@ -138,6 +138,8 @@ public:
     void clear();
 
     int gap;    // columns between items (default 1)
+    bool bar;   // one colour side to side behind the items, as a menu bar
+                // (default false: each item on its own patch)
     bool wrap;  // onto more rows when narrow (default true); else items that
                 // don't fit are hidden
 

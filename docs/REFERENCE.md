@@ -1211,9 +1211,10 @@ dial.digitHeight = 5;
 | `explicit SegmentDisplay(const std::string& text = "")` | |
 | `std::string text` | digits, `-`, `.`, ` ` (others: unlit) |
 | `int digitWidth` | columns per digit, at least 3 (default 3); each digit also has a gap column, each point its width plus one |
-| `int digitHeight` | rows, at least 3 (default 3): a margin pixel row on top, the digit under it |
+| `int digitHeight` | rows, at least 3 (default 3): a margin pixel row on top and (4 rows and more) one at the bottom, the digit between; the middle bar is a row thicker when that keeps the upper and lower sides equal |
+| `std::string unit` | text on the glass after the digits, on the last row (`"MHz"`; default none) |
 | `Rgb glass, lit, ghost` | background, lit segments, unlit segments |
-| `int columnsFor(const std::string& s) const` | columns `s` takes |
+| `int columnsFor(const std::string& s) const` | columns `s` takes (the unit and its margin included) |
 | `static int segments(char c)` | bits a (0) … g (6) lit for `c` |
 | Widget overrides | `preferredSize` (= columnsFor(text) x digitHeight), `draw` |
 
@@ -1241,9 +1242,11 @@ save.onPress = [&]() { doSave(); };
 | `std::string label` | |
 | `bool active` | drawn highlighted (toggle buttons, mode selectors) |
 | `bool brackets` | `"[ label ]"` (default true) or `" label "` |
+| `bool padded` | plain labels: a space each side (default true); false: the label alone, e.g. a 3-column `"[-]"` |
+| `bool solid` | a button's colour even when idle (the accent, toned down; default false) |
 | `std::function<void()> onPress` | Enter, Space, or a click released on it |
 | `setLabel(s)`, `setOnPress(f)` | chainable |
-| Widget overrides | `preferredSize` (label + 4 or + 2 x 1), `focusable` (= enabled), `draw`, `handle` |
+| Widget overrides | `preferredSize` (label + 4, + 2 or + 0 x 1), `focusable` (= enabled), `draw`, `handle` |
 
 ### Toggle
 
@@ -1598,6 +1601,7 @@ app.setLayout(gfx::ui::column().add(bar, gfx::ui::fit()).add(body));
 | `void clear()` | removes every item |
 | `int gap` | columns between items (default 1) |
 | `bool wrap` | onto more rows when narrow (default true); else items that do not fit are hidden |
+| `bool bar` | one colour side to side behind the items (the gaps and the row's end too), as a menu bar (default false: each item on its own patch) |
 | `void activate(int index)` | runs item `index` or opens its menu |
 | Widget overrides | `preferredSize` (rows needed at that width), `focusable` (enabled and not empty), `focusOnClick` (false), `draw`, `handle` (←/→ select, Enter/Space/↓ activate) |
 
@@ -2222,6 +2226,7 @@ area.
 | `Form& separator(const std::string& title = "")` | a section title line (empty row above unless first); empty = a plain line |
 | `Form& section(const std::string& title, bool open = true)` | a collapsible section: `▼ title` / `▶ title`; a click on it folds or unfolds the fields up to the next separator or section (closed fields take no rows and no focus) |
 | `bool setSectionOpen(title, open)` / `bool sectionOpen(title) const` | open or close a section by its title / whether it is open |
+| `std::vector<std::string> sectionTitles() const` | every collapsible section's title, top to bottom (open all / close all) |
 | `std::function<void(const std::string& title, bool open)> onSectionToggle` | a click opened or closed a section |
 | `Form& note(const std::string& text)` | dim wrapped help text under the field column |
 | `Form& add(const std::string& label, Widget& widget, int height = 1)` | a program-owned widget, `height` rows, in the field column (whole width when label is empty); gets keys first, ↑/↓ included; do not also add it to the App |

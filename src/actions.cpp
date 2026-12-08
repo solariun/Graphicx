@@ -230,7 +230,7 @@ void fillMenu(Menu& menu, App& app, const std::vector<std::string>& ids) {
 
 // ----------------------------------------------------------------- Toolbar --
 
-Toolbar::Toolbar() : gap(1), wrap(true), selected_(-1), pressed_(-1), generation_(0) {}
+Toolbar::Toolbar() : gap(1), bar(false), wrap(true), selected_(-1), pressed_(-1), generation_(0) {}
 
 Toolbar& Toolbar::action(const std::string& id, const std::string& label) {
     std::unique_ptr<Item> it(new Item());
@@ -319,6 +319,8 @@ int Toolbar::itemAt(int x, int y) const {
 
 void Toolbar::draw(Painter& p, const Theme& t, bool focused) {
     place(p.width());
+    const Rgb idle = bar ? lerp(t.panel, t.text, 0.14) : lerp(t.panel, t.text, 0.08);
+    if (bar) p.fill(rect(0, 0, p.width(), p.height()), idle);
     for (size_t i = 0; i < items_.size(); ++i) {
         const Item& it = *items_[i];
         if (it.at.bottom() > p.height() || it.at.right() > p.width()) continue;  // no room
@@ -330,7 +332,7 @@ void Toolbar::draw(Painter& p, const Theme& t, bool focused) {
         }
         const bool sel = focused && static_cast<int>(i) == selected_;
         const bool down = static_cast<int>(i) == pressed_;
-        Rgb bg = on || down ? t.accent : (sel ? lerp(t.panel, t.focus, 0.3) : lerp(t.panel, t.text, 0.08));
+        Rgb bg = on || down ? t.accent : (sel ? lerp(t.panel, t.focus, 0.3) : idle);
         Rgb fg = !ok || !enabled ? t.dim : (on || down ? t.accentText : t.text);
         p.fill(it.at, bg);
         p.text(it.at, text(it), fg, Align::Left, sel || on ? Bold : Plain);

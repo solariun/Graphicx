@@ -151,6 +151,14 @@ void testAppLayoutAndToolbar() {
     check(help.find("View") != std::string::npos && help.find("Ctrl+S") != std::string::npos && help.find("s") != std::string::npos,
           "help text lists keys under groups", help);
     check(app.trigger("save") && saved == 4 && !app.trigger("nope"), "trigger by id");
+    // bar: one colour from side to side (the gaps and the end too), as a menu bar.
+    int sx = 0, sy = 0;
+    screen.find("Save", sx, sy);
+    const Rgb item = screen.at(sx, 0).bg;
+    check(!(screen.at(59, 0).bg == item), "toolbar: items on their own patches by default");
+    bar.bar = true;
+    screen.frame();
+    check(screen.at(0, 0).bg == screen.at(59, 0).bg && screen.at(sx, 0).bg == screen.at(59, 0).bg, "toolbar bar: side to side, items included");
 }
 
 void testDialogsNoticesTimers() {

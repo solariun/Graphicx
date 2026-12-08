@@ -1031,8 +1031,9 @@ int SegmentDisplay::columnsFor(const std::string& s) const {
         else ++points;
     }
     const int w = digitWidth < 3 ? 3 : digitWidth;
-    // A margin; each digit and the gap after it; a point and the gap after it.
-    return 1 + digits * (w + 1) + points * (barThickness(w, digitHeight) + 1);
+    // A margin; each digit and the gap after it; a point and the gap after it;
+    // the unit and a margin after it.
+    return 1 + digits * (w + 1) + points * (barThickness(w, digitHeight) + 1) + (unit.empty() ? 0 : columns(unit) + 1);
 }
 
 void SegmentDisplay::draw(Painter& p, const Theme&, bool) {
@@ -1043,8 +1044,13 @@ void SegmentDisplay::draw(Painter& p, const Theme&, bool) {
     const int P = 2 * rows;                 // pixel rows
     const int v = barThickness(W, digitHeight);  // side width (columns)
     const int t = barThickness(W, rows);         // bar thickness (pixel rows)
-    const int y0 = 1, y1 = P - 1;           // the digit: under a margin row, to the bottom
-    const int gy = y0 + (y1 - y0 + 1 - t) / 2;  // the middle bar's first row
+    // The digit between a margin pixel row above and one below (3 rows: no
+    // room for the one below).  The middle bar is a row thicker when that
+    // keeps the upper and lower sides the same height.
+    const int y0 = 1, y1 = rows >= 4 ? P - 2 : P - 1;
+    const int H = y1 - y0 + 1;
+    const int tm = t + (H - 3 * t) % 2;          // the middle bar's thickness
+    const int gy = y0 + t + (H - 2 * t - tm) / 2;  // its first row
     // 0 glass, 1 ghost, 2 lit.
     std::vector<unsigned char> px(static_cast<std::size_t>(cols) * P, 0);
     auto put = [&](int x, int y, bool on) {
@@ -1072,9 +1078,9 @@ void SegmentDisplay::draw(Painter& p, const Theme&, bool) {
         const bool joined = W < 5;
         const int hx0 = joined ? x : x + v, hx1 = joined ? x + W - 1 : x + W - 1 - v;
         bar(hx0, hx1, y0, y0 + t - 1, (s & SegA) != 0);
-        bar(hx0, hx1, gy, gy + t - 1, (s & SegG) != 0);
+        bar(hx0, hx1, gy, gy + tm - 1, (s & SegG) != 0);
         bar(hx0, hx1, y1 - t + 1, y1, (s & SegD) != 0);
-        const int up0 = y0 + t, up1 = gy - 1, lo0 = gy + t, lo1 = y1 - t;
+        const int up0 = y0 + t, up1 = gy - 1, lo0 = gy + tm, lo1 = y1 - t;
         bar(x, x + v - 1, up0, up1, (s & SegF) != 0);
         bar(x + W - v, x + W - 1, up0, up1, (s & SegB) != 0);
         bar(x, x + v - 1, lo0, lo1, (s & SegE) != 0);
@@ -1092,6 +1098,7 @@ void SegmentDisplay::draw(Painter& p, const Theme&, bool) {
             cell->bg = colour[px[static_cast<std::size_t>(2 * row + 1) * cols + cx]];
             cell->attrs = 0;
         }
+    if (!unit.empty()) p.text(x, rows - 1, unit, lit, glass);  // on the baseline, after the digits
 }
 
 void ImageView::draw(Painter& p, const Theme&, bool) {
@@ -1109,12 +1116,13 @@ void ImageView::draw(Painter& p, const Theme&, bool) {
 
 // ---------------------------------------------------------------- controls --
 
-Button::Button(const std::string& l) : label(l), active(false), brackets(true) {}
+Button::Button(const std::string& l) : label(l), active(false), brackets(true), padded(true), solid(false) {}
 
 void Button::draw(Painter& p, const Theme& t, bool focused) {
     Rgb fg = enabled ? (active ? t.accentText : t.text) : t.dim;
-    Rgb bg = active ? t.accent : (focused ? lerp(t.panel, t.focus, 0.3) : lerp(t.panel, t.text, 0.08));
-    std::string text = brackets ? "[ " + label + " ]" : " " + label + " ";
+    Rgb bg = active ? t.accent : (focused ? lerp(t.panel, t.focus, 0.3) : solid ? lerp(t.panel, t.accent, 0.45) : lerp(t.panel, t.text, 0.08));
+    if (solid && !active && enabled) fg = t.accentText;
+    std::string text = brackets ? "[ " + label + " ]" : padded ? " " + label + " " : label;
     p.fill(rect(0, 0, p.width(), 1), bg);
     p.text(rect(0, 0, p.width(), 1), text, fg, Align::Center, focused || active ? Bold : Plain);
     if (focused && p.height() == 1 && !active) {

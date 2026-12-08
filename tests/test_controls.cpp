@@ -625,10 +625,35 @@ void testFormSections() {
     check(screen.contains("RTL AGC"), "section: opened by the program, shown again");
     form.separator("Plain");
     check(!form.sectionOpen("Plain") && !form.setSectionOpen("Plain", false), "section: a plain separator is not a section");
+    const std::vector<std::string> titles = form.sectionTitles();
+    check(titles.size() == 2 && titles[0] == "Source" && titles[1] == "Radio", "section: sectionTitles, top to bottom, plain separators left out");
+}
+
+void testButtonUnpadded() {
+    App app;
+    Button minus("[-]");
+    minus.brackets = false;
+    minus.padded = false;
+    int presses = 0;
+    minus.onPress = [&]() { ++presses; };
+    check(minus.preferredSize(80, 1).width == 3, "button: unpadded, as wide as its label");
+    minus.bounds = rect(2, 0, 3, 1);
+    app.add(minus);
+    TestScreen screen(app, 10, 2);
+    check(screen.row(0).find("[-]") == 2, "button: unpadded label in 3 columns", screen.row(0));
+    app.clearFocus();  // (idle: not the focus colour)
+    screen.frame();
+    const Rgb plainBg = screen.at(2, 0).bg;
+    minus.solid = true;
+    screen.frame();
+    check(!(screen.at(2, 0).bg == plainBg) && !(screen.at(2, 0).bg == app.theme().panel), "button: solid has its own colour when idle");
+    screen.click(3, 0);
+    check(presses == 1, "button: unpadded still clicks");
 }
 
 int main() {
     testDropdown();
+    testButtonUnpadded();
     testSpinBox();
     testCheckList();
     testTreeView();
