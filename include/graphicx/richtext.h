@@ -14,6 +14,8 @@
 //      [r]reverse[/r]
 //      [text] [dim] [accent] [good] [warn] [bad]   theme colours
 //      [#ff8800]any colour[/]                       24-bit colour
+//      [on #203060]..[/on]  [on accent]..[/on]      a background (any of the
+//                                                   colours above)
 //      [/]       closes the most recent open tag
 //      [/name]   closes the most recent tag of that name ([/#] any colour)
 //      [[        a literal "["
@@ -68,11 +70,15 @@ enum class RichColor {
 };
 
 // How a piece of rich text looks: a colour role (plus the exact colour
-// for Custom) and text attributes (ui::Attr values combined with |).
+// for Custom), a background role ([on ...] tags; Base keeps the
+// background already there) and text attributes (ui::Attr values combined
+// with |).
 struct RichStyle {
-    RichColor color;     // colour role (default Base)
-    Rgb rgb;             // the colour when color == RichColor::Custom
-    std::uint8_t attrs;  // Bold, Italic, Underline, Strike, Reverse ... (default Plain)
+    RichColor color;       // colour role (default Base)
+    Rgb rgb;               // the colour when color == RichColor::Custom
+    std::uint8_t attrs;    // Bold, Italic, Underline, Strike, Reverse ... (default Plain)
+    RichColor background;  // background role (default Base: the cells keep theirs)
+    Rgb bgRgb;             // the background when background == RichColor::Custom
 };
 // A RichStyle in one call: richStyle(RichColor::Good, Bold).
 RichStyle richStyle(RichColor color = RichColor::Base, std::uint8_t attrs = Plain);
@@ -110,6 +116,9 @@ int richColumns(const std::string& markup);
 int richColumns(const RichLine& line);
 // The colour a style has in `theme`; `base` is used for RichColor::Base.
 Rgb richColor(const RichStyle& style, const Theme& theme, Rgb base);
+// The background a style sets in `theme` ([on ...]); false when it sets
+// none (RichColor::Base: the cells keep the background they have).
+bool richBackground(const RichStyle& style, const Theme& theme, Rgb& background);
 
 // ------------------------------------------------------------ wrapping --
 
@@ -128,7 +137,8 @@ std::vector<RichLine> splitRichLines(const std::vector<RichSpan>& spans);
 // Draws one line of spans at (x, y) in painter coordinates; `base` and
 // `baseAttrs` are the colour / attributes of unstyled text (the style's
 // attributes are added to baseAttrs).  The background already there is
-// kept.  Returns the column after the last character.
+// kept, except under text in an [on ...] tag.  Returns the column after
+// the last character.
 int drawRichLine(Painter& p, int x, int y, const RichLine& line, const Theme& theme, Rgb base, std::uint8_t baseAttrs = Plain);
 // Draws markup on one row starting at (x, y), unstyled text in theme.text.
 // Stops at the first '\n'.  Clipped by the painter.  Returns the column

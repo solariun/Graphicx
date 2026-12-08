@@ -533,5 +533,326 @@ bool Timeline::handle(const Event& e) {
     return true;
 }
 
+// ----------------------------------------------------------------- LogicView --
+
+LogicView::LogicView()
+    : from(-1), to(0), divisions(10), selected(-1), labelWidth(0), showAxis(true), top(0) {}
+
+int LogicView::labelColumns(int width) const {
+    int w = labelWidth;
+    if (w <= 0) {
+        for (std::size_t i = 0; i < channels.size(); ++i) {
+            if (channels[i].hidden) continue;
+            const int c = columns(channels[i].name) + (channels[i].info.empty() ? 0 : 1 + columns(channels[i].info));
+            w = std::max(w, c);
+        }
+        w = w ? std::min(w + 1, width * 2 / 5) : 0;
+    }
+    return std::max(0, std::min(w, width - 4));
+}
+
+Rect LogicView::traceArea() const {
+    const int lw = labelColumns(bounds.width);
+    const int h = std::max(0, bounds.height - (showAxis ? 1 : 0));
+    return rect(lw, 0, std::max(0, bounds.width - lw), h);
+}
+
+double LogicView::timeAt(int column) const {
+    const int w = std::max(1, traceColumns());
+    return from + (column + 0.5) * (to - from) / w;
+}
+
+int LogicView::columnOf(double t) const {
+    const int w = std::max(1, traceColumns());
+    if (!(to > from) || !std::isfinite(t)) return -1;
+    const double c = std::floor((t - from) / (to - from) * w);
+    return static_cast<int>(std::max(-1e6, std::min(1e6, c)));
+}
+
+int LogicView::channelAt(int y) const {
+    if (y < 0) return -1;
+    int row = 0;
+    for (std::size_t i = static_cast<std::size_t>(std::max(0, top)); i < channels.size(); ++i) {
+        if (channels[i].hidden) continue;
+        const int r = std::max(1, channels[i].rows);
+        if (y < row + r) return static_cast<int>(i);
+        row += r;
+    }
+    return -1;
+}
+
+Extent LogicView::preferredSize(int availableWidth, int) const {
+    int h = showAxis ? 1 : 0;
+    for (std::size_t i = 0; i < channels.size(); ++i)
+        if (!channels[i].hidden) h += std::max(1, channels[i].rows);
+    return extent(availableWidth, h);
+}
+
+void LogicView::keepSelectedVisible(int laneRows) {
+    if (top < 0 || top >= static_cast<int>(channels.size())) top = 0;
+    if (selected < 0 || selected >= static_cast<int>(channels.size()) || channels[static_cast<std::size_t>(selected)].hidden) return;
+    if (selected < top) {
+        top = selected;
+        return;
+    }
+    // Move top down until the selected lane ends inside laneRows.
+    for (;;) {
+        int row = 0;
+        for (int i = top; i <= selected; ++i)
+            if (!channels[static_cast<std::size_t>(i)].hidden) row += std::max(1, channels[static_cast<std::size_t>(i)].rows);
+        if (row <= laneRows || top >= selected) return;
+        ++top;
+    }
+}
+
+void LogicView::drawDigital(Painter& p, const Theme& t, const Channel& c, int x0, int y0, int w, Rgb color) const {
+    const std::size_t n = c.values.size();
+    if (!n || w <= 0) return;
+    const int rows = std::max(1, c.rows);
+    const Rgb low = lerp(t.panel, color, 0.55);
+    for (int col = 0; col < w; ++col) {
+        std::size_t i0 = static_cast<std::size_t>(static_cast<double>(col) * n / w);
+        std::size_t i1 = static_cast<std::size_t>(static_cast<double>(col + 1) * n / w);
+        i0 = std::min(i0, n - 1);
+        i1 = std::max(i0 + 1, std::min(i1, n));
+        const float v = c.values[i0];
+        if (std::isnan(v)) continue;
+        unsigned flips = 0;
+        for (std::size_t i = i0; i < i1; ++i) {
+            if (i < c.changes.size()) flips += c.changes[i];
+            else if (i + 1 < i1 && !std::isnan(c.values[i + 1]) && ((c.values[i] >= 0.5f) != (c.values[i + 1] >= 0.5f))) ++flips;
+        }
+        // Without `changes`, a flip between this column's last sample and
+        // the next column's first one is an edge at the end of this column.
+        if (c.changes.empty() && i1 < n && !std::isnan(c.values[i1]) && ((c.values[i1 - 1] >= 0.5f) != (c.values[i1] >= 0.5f))) ++flips;
+        const bool high = v >= 0.5f;
+        const int x = x0 + col;
+        if (flips >= 3) {
+            for (int r = 0; r < rows; ++r) p.put(x, y0 + r, 0x2592, color);  // ▒
+        } else if (flips) {
+            for (int r = 0; r < rows; ++r) p.put(x, y0 + r, 0x2502, color, Bold);  // │
+        } else if (high) {
+            p.put(x, y0, 0x2580, color, Bold);  // ▀
+        } else {
+            p.put(x, y0 + rows - 1, 0x2581, low);  // ▁
+        }
+    }
+}
+
+void LogicView::drawAnalog(Painter& p, const Channel& c, int x0, int y0, int w, Rgb color) const {
+    const std::size_t n = c.values.size();
+    const int rows = std::max(1, c.rows);
+    if (!n || w <= 0) return;
+    double lo = c.lo, hi = c.hi;
+    if (!(hi > lo)) {
+        bool any = false;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double v = c.values[i];
+            if (!std::isfinite(v)) continue;
+            if (!any) lo = hi = v;
+            any = true;
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+        if (!any) return;
+        if (!(hi > lo)) {
+            lo -= 0.5;
+            hi += 0.5;
+        }
+    }
+    DotCanvas dots(w, rows);
+    const int dw = dots.dotWidth(), dh = dots.dotHeight();
+    const double scale = (dh - 1) / (hi - lo);
+    int prevTop = -1, prevBottom = -1;
+    for (int x = 0; x < dw; ++x) {
+        std::size_t i0 = static_cast<std::size_t>(static_cast<double>(x) * n / dw);
+        std::size_t i1 = static_cast<std::size_t>(static_cast<double>(x + 1) * n / dw);
+        i0 = std::min(i0, n - 1);
+        i1 = std::max(i0 + 1, std::min(i1, n));
+        double a = 0, b = 0;
+        bool any = false;
+        for (std::size_t i = i0; i < i1; ++i) {
+            const double v = c.values[i];
+            if (!std::isfinite(v)) continue;
+            if (!any) a = b = v;
+            any = true;
+            a = std::min(a, v);
+            b = std::max(b, v);
+        }
+        if (!any) {
+            prevTop = prevBottom = -1;
+            continue;
+        }
+        const int ya = dh - 1 - static_cast<int>(std::floor((std::max(lo, std::min(hi, a)) - lo) * scale + 0.5));
+        const int yb = dh - 1 - static_cast<int>(std::floor((std::max(lo, std::min(hi, b)) - lo) * scale + 0.5));
+        int yTop = std::min(ya, yb), yBottom = std::max(ya, yb);  // (dot rows grow downwards)
+        // Join to the previous column so steps and slopes are continuous.
+        if (prevTop >= 0) {
+            if (yBottom < prevTop) yBottom = prevTop;
+            if (yTop > prevBottom) yTop = prevBottom;
+        }
+        dots.column(x, yTop, yBottom, color);
+        prevTop = std::min(ya, yb);
+        prevBottom = std::max(ya, yb);
+    }
+    dots.paint(p, x0, y0);
+}
+
+void LogicView::draw(Painter& p, const Theme& t, bool focused) {
+    const int W = p.width(), H = p.height();
+    const int lw = labelColumns(W);
+    const int traceW = W - lw;
+    const int laneRows = std::max(0, H - (showAxis ? 1 : 0));
+    if (traceW < 1 || H < 1) return;
+    keepSelectedVisible(laneRows);
+    const bool timed = to > from;
+    const Rgb grid = lerp(t.background, t.text, 0.07);
+    const Rgb selBg = lerp(t.background, focused ? t.focus : t.accent, 0.14);
+    // Grid columns (the division lines), under everything.
+    std::vector<int> gridCols;
+    if (divisions > 0 && timed)
+        for (int k = 1; k < divisions; ++k) gridCols.push_back(static_cast<int>(static_cast<double>(k) * traceW / divisions));
+    int y = 0;
+    for (std::size_t i = static_cast<std::size_t>(std::max(0, top)); i < channels.size() && y < laneRows; ++i) {
+        const Channel& c = channels[i];
+        if (c.hidden) continue;
+        const int rows = std::min(std::max(1, c.rows), laneRows - y);
+        const bool sel = static_cast<int>(i) == selected;
+        const Rgb color = c.useColor ? c.color : t.accent;
+        if (sel) p.fill(rect(lw, y, traceW, rows), selBg);
+        for (std::size_t g = 0; g < gridCols.size(); ++g)
+            p.tint(rect(lw + gridCols[g], y, 1, rows), sel ? lerp(selBg, t.text, 0.08) : grid);
+        if (lw > 0) {
+            if (sel) p.fill(rect(0, y, lw, rows), focused ? t.focus : lerp(t.panel, t.accent, 0.35));
+            const Rgb nameColor = sel ? (focused ? t.accentText : t.text) : color;
+            const int nx = p.text(0, y, truncate(c.name, lw - 1), nameColor, Bold);
+            if (!c.info.empty() && nx + 1 < lw - 1) p.text(nx + 1, y, truncate(c.info, lw - 1 - (nx + 1)), sel ? nameColor : t.dim);
+        }
+        if (timed) {
+            Channel lane = c;  // (the lane may be cut at the bottom)
+            lane.rows = rows;
+            Painter sub = p.sub(rect(lw, y, traceW, rows));
+            if (c.analog) drawAnalog(sub, lane, 0, 0, traceW, color);
+            else drawDigital(sub, t, lane, 0, 0, traceW, color);
+        }
+        y += rows;
+    }
+    // Cursors: tinted columns across the lanes, a ▲ and a label on the axis.
+    if (timed)
+        for (std::size_t k = 0; k < cursors.size(); ++k) {
+            const int c = columnOf(cursors[k].t);
+            if (c < 0 || c >= traceW) continue;
+            p.tint(rect(lw + c, 0, 1, laneRows), lerp(t.background, cursors[k].color, 0.45));
+        }
+    if (!showAxis) return;
+    const int ay = H - 1;
+    if (lw > 0 && !units.empty()) p.text(rect(0, ay, lw, 1), "t/" + units, t.dim, Align::Left);
+    if (!timed) return;
+    // Labels at the division lines (or about every 10 columns without a
+    // grid), their values exact (from the division, not the rounded
+    // column), left out where they would run into a cursor's mark.
+    std::vector<int> ticks(1, 0);
+    std::vector<double> values(1, from);
+    if (divisions > 0)
+        for (int k = 1; k < divisions; ++k) {
+            ticks.push_back(gridCols[static_cast<std::size_t>(k - 1)]);
+            values.push_back(from + static_cast<double>(k) * (to - from) / divisions);
+        }
+    else
+        for (int c = 10; c < traceW; c += 10) {
+            ticks.push_back(c);
+            values.push_back(from + static_cast<double>(c) * (to - from) / traceW);
+        }
+    std::vector<int> marks;
+    for (std::size_t k = 0; k < cursors.size(); ++k) {
+        const int c = columnOf(cursors[k].t);
+        if (c >= 0 && c < traceW) marks.push_back(c);
+    }
+    int freeFrom = 0;
+    for (std::size_t k = 0; k < ticks.size(); ++k) {
+        const int c = ticks[k];
+        if (c < freeFrom) continue;
+        const double v = values[k];
+        std::string label;
+        if (formatTime) label = formatTime(v);
+        else {
+            char buf[48];
+            std::snprintf(buf, sizeof buf, "%g%s", std::fabs(v) < 1e-15 * std::max(1.0, std::fabs(to - from)) ? 0.0 : v, units.c_str());
+            label = buf;
+        }
+        const int end = c + 1 + columns(label);
+        bool blocked = false;
+        for (std::size_t m = 0; m < marks.size(); ++m) blocked |= marks[m] >= c && marks[m] <= end;
+        p.put(lw + c, ay, 0x2575, t.dim);  // ╵
+        if (!blocked && end <= traceW) {
+            p.text(lw + c + 1, ay, label, t.dim);
+            freeFrom = end + 1;
+        }
+    }
+    for (std::size_t k = 0; k < cursors.size(); ++k) {
+        const int c = columnOf(cursors[k].t);
+        if (c < 0 || c >= traceW) continue;
+        p.put(lw + c, ay, 0x25B2, cursors[k].color, Bold);  // ▲
+        if (!cursors[k].label.empty() && c + 1 + columns(cursors[k].label) <= traceW)
+            p.text(lw + c + 1, ay, cursors[k].label, cursors[k].color, t.background, Bold);
+    }
+}
+
+void LogicView::select(int index) {
+    if (index == selected) return;
+    selected = index;
+    std::function<void(int)> cb = onSelect;  // (a copy: the callback may change the channels)
+    if (cb) cb(index);
+}
+
+bool LogicView::handle(const Event& e) {
+    if (e.type == terminal::EventType::Key) {
+        const int n = static_cast<int>(channels.size());
+        if (e.key == terminal::KeyUp || e.key == terminal::KeyDown) {
+            const int dir = e.key == terminal::KeyUp ? -1 : 1;
+            int i = selected < 0 || selected >= n ? (dir > 0 ? -1 : n) : selected;
+            for (i += dir; i >= 0 && i < n; i += dir)
+                if (!channels[static_cast<std::size_t>(i)].hidden) {
+                    select(i);
+                    return true;
+                }
+            return selected >= 0;  // at an end: keep the key
+        }
+        if (e.key == terminal::KeyEnter && selected >= 0 && selected < n) {
+            std::function<void(int)> cb = onActivate;
+            if (cb) cb(selected);
+            return static_cast<bool>(cb);
+        }
+        return false;
+    }
+    if (e.type != terminal::EventType::Mouse) return false;
+    const Rect tr = traceArea();
+    const bool wheel = e.button == terminal::MouseButton::WheelUp || e.button == terminal::MouseButton::WheelDown;
+    if (e.x < tr.x) {  // the label column
+        if (wheel) {
+            const int n = static_cast<int>(channels.size());
+            top = std::max(0, std::min(std::max(0, n - 1), top + (e.button == terminal::MouseButton::WheelUp ? -1 : 1)));
+            return true;
+        }
+        if (e.button != terminal::MouseButton::Left || e.action != terminal::MouseAction::Press) return false;
+        const int ch = channelAt(e.y);
+        if (ch < 0 || e.y >= tr.height) return false;
+        if (ch == selected) {
+            std::function<void(int)> cb = onActivate;
+            if (cb) cb(ch);
+        } else
+            select(ch);
+        return true;
+    }
+    const int ch = e.y < tr.height ? channelAt(e.y) : -1;
+    if (e.button == terminal::MouseButton::Left && e.action == terminal::MouseAction::Press && ch >= 0) select(ch);
+    std::function<void(double, int, const Event&)> cb = onMouse;
+    if (cb) {
+        cb(timeAt(e.x - tr.x), ch, e);
+        return true;
+    }
+    return ch >= 0 && e.button == terminal::MouseButton::Left;
+}
+
 }  // namespace ui
 }  // namespace gfx

@@ -42,7 +42,7 @@ Conventions used below:
 - [richtext.h](#richtexth): [markup](#markup), [RichColor](#richcolor), [RichStyle](#richstyle), [RichSpan, RichLine](#richspan-richline), [parsing functions](#parsing-functions), [wrapping functions](#wrapping-functions), [drawing functions](#drawing-functions), [RichLabel](#richlabel)
 - [controls.h](#controlsh): [PopupList](#popuplist), [Dropdown](#dropdown), [SpinBox](#spinbox), [CheckList](#checklist), [TreeNode](#treenode), [TreeView](#treeview), [KeyValue](#keyvalue)
 - [form.h](#formh): [Form](#form)
-- [charts.h](#chartsh): [Heatmap](#heatmap), [Gauge](#gauge), [Scatter](#scatter), [Timeline](#timeline)
+- [charts.h](#chartsh): [Heatmap](#heatmap), [Gauge](#gauge), [Scatter](#scatter), [Timeline](#timeline), [LogicView](#logicview)
 - [maps.h](#mapsh): [MapView](#mapview)
 - [export.h](#exporth): [ScreenshotOptions](#screenshotoptions), [screenshot functions](#screenshot-functions), [ChartImageOptions](#chartimageoptions), [chart export functions](#chart-export-functions), [ImageComposer](#imagecomposer)
 - [testing.h](#testingh): [TestScreen](#testscreen)
@@ -67,7 +67,7 @@ Conventions used below:
 | `richtext.h` | `gfx::ui` | rich text markup, `RichLabel` | widgets.h |
 | `controls.h` | `gfx::ui` | `Dropdown`, `PopupList`, `SpinBox`, `CheckList`, `TreeView`, `KeyValue` | widgets.h |
 | `form.h` | `gfx::ui` | `Form` | controls.h |
-| `charts.h` | `gfx::ui` | `Heatmap`, `Gauge`, `Scatter`, `Timeline` | widgets.h |
+| `charts.h` | `gfx::ui` | `Heatmap`, `Gauge`, `Scatter`, `Timeline`, `LogicView` | widgets.h |
 | `maps.h` | `gfx::ui` | `MapView` | widgets.h |
 | `export.h` | `gfx::ui` | screenshots, `renderImage()`, `ImageComposer` | widgets.h, png |
 | `testing.h` | `gfx::ui` | `TestScreen` | widgets.h |
@@ -1869,6 +1869,7 @@ vu.set(1, -9.5, "-9.5 dB");
 | `[b]`, `[i]`, `[u]`, `[s]`, `[r]` ... `[/b]` etc. | bold, italic, underline, strike, reverse |
 | `[text]`, `[dim]`, `[accent]`, `[good]`, `[warn]`, `[bad]` | theme colours (looked up when drawn) |
 | `[#rrggbb]` | a 24-bit colour |
+| `[on #rrggbb]`, `[on accent]` ... `[/on]` | a background: any of the colours above (`[/]` closes it too) |
 | `[/]` | closes the most recent open tag |
 | `[/name]` | closes the most recent tag of that name (`[/#]` any colour) |
 | `[[` | a literal `[` |
@@ -1889,6 +1890,8 @@ a colour role. `Base` = the drawing call's base colour; `Custom` = the exact
 | `RichColor color` | role (default Base) |
 | `Rgb rgb` | the colour when `Custom` |
 | `std::uint8_t attrs` | `Attr` values (default Plain) |
+| `RichColor background` | background role (default Base: the cells keep theirs); set by `[on ...]` |
+| `Rgb bgRgb` | the background when `background` is `Custom` |
 | `RichStyle richStyle(RichColor color = RichColor::Base, std::uint8_t attrs = Plain)` | builds one |
 | `RichStyle richStyle(Rgb color, std::uint8_t attrs = Plain)` | with an exact colour |
 | `bool operator==(const RichStyle&, const RichStyle&)`, `operator!=` | |
@@ -1910,6 +1913,7 @@ a colour role. `Base` = the drawing call's base colour; `Custom` = the exact
 | `int richColumns(const std::string& markup)` | width of the widest line |
 | `int richColumns(const RichLine& line)` | width of one line |
 | `Rgb richColor(const RichStyle& style, const Theme& theme, Rgb base)` | the colour of a style in a theme |
+| `bool richBackground(const RichStyle& style, const Theme& theme, Rgb& background)` | the background a style sets (`[on ...]`); false when it sets none |
 
 ### wrapping functions
 
@@ -1921,7 +1925,7 @@ a colour role. `Base` = the drawing call's base colour; `Custom` = the exact
 
 ### drawing functions
 
-All keep the background already there and are clipped by the painter.
+All keep the background already there, except under text in an `[on ...]` tag, and are clipped by the painter.
 
 ```cpp
 gfx::ui::drawRich(p, 1, 0, "[good]connected[/] to [accent]host[/]", theme);
@@ -2401,6 +2405,53 @@ tl.onSelect = [&](int i) { tl.selected = i; show(tl.spans[i]); };
 | `std::function<void(int)> onSelect` | a left click on a span |
 | `setRange(a, b)`, `setCursor(c)`, `setUnits(u)` | chainable setters |
 | Widget overrides | `preferredSize` (one row per lane plus the axis), `draw`, `handle` (clicks); not focusable |
+
+### LogicView
+
+A logic analyzer / multi-channel oscilloscope: one lane per channel along a
+shared time axis, with the channel names and an info text (measurements) in
+a label column on the left. Digital channels are drawn as levels (a raised
+bar for high, a baseline for low, `│` at an edge) and the shade `▒` where
+there are more changes than fit in a column; analog ones as braille traces
+joined into an envelope. Also: a division grid, cursors with labels on the
+axis row, a selected channel (↑/↓ while focused, a click), and the time under
+the pointer for clicks, drags and the wheel (cursors, zoom, pan). When the
+lanes do not fit, the view scrolls to keep the selected channel in sight.
+
+```cpp
+gfx::ui::LogicView scope;
+scope.setRange(-0.001, 0).setUnits("s");
+gfx::ui::LogicView::Channel d6("D6");
+d6.values = levels;                     // 0 / 1, ideally traceColumns() of them
+d6.info = "976Hz 25%";
+scope.channels.push_back(d6);
+gfx::ui::LogicView::Channel a0("A0", true);
+a0.rows = 3;
+a0.values = volts;
+scope.channels.push_back(a0);
+scope.cursors.push_back(gfx::ui::LogicView::Cursor(-0.0005, theme.warn, "A"));
+scope.onMouse = [&](double t, int ch, const gfx::Event& e) { /* cursors, zoom */ };
+```
+
+| Member | Meaning |
+|--------|---------|
+| `LogicView()` | axis -1 .. 0, 10 divisions, nothing selected, label column fitted |
+| `struct Channel` | `Channel(name, analog = false)`; `name` (bold), `info` (dim, cut to fit), `analog`, `values` (spread evenly over the axis, any count is resampled; digital: >= 0.5 high, NaN no data), `changes` (digital, optional: level changes inside each sample, >= 3 shades), `rows` (lane height, default 1, analog 2), `lo, hi` (analog range; equal: fitted), `color` + `useColor` (default the theme's accent), `hidden` |
+| `struct Cursor { double t; Rgb color; std::string label; }` | a time marked across every lane, the label after a `▲` on the axis row |
+| `std::vector<Channel> channels`, `std::vector<Cursor> cursors` | the data |
+| `double from, to` | the time axis; `from >= to` draws no traces |
+| `int divisions` | grid divisions across the traces (0: none) |
+| `std::string units`, `std::function<std::string(double)> formatTime` | axis labels (default `%g` and the units) |
+| `int selected` | highlighted channel (-1: none) |
+| `int labelWidth` | label column in cells; 0: fitted, at most 2/5 of the width |
+| `bool showAxis` | the time axis on the last row (default true) |
+| `int top` | first channel shown when the lanes do not fit (kept up to date by `draw`) |
+| `std::function<void(int)> onSelect`, `onActivate` | the selection moved; Enter or a click on the selected label |
+| `std::function<void(double t, int channel, const Event& e)> onMouse` | clicks, drags and wheel over the traces: the time and the lane under the pointer (-1: the axis row) |
+| `setRange(a, b)`, `setUnits(u)`, `setDivisions(n)` | chainable setters |
+| `Rect traceArea()`, `int traceColumns()` | where the traces are, in local cells, and how many columns |
+| `double timeAt(int column)`, `int columnOf(double t)`, `int channelAt(int y)` | conversions between cells, times and channels |
+| Widget overrides | `preferredSize` (every visible lane and the axis row), `draw`, `handle` (↑/↓, Enter, mouse); focusable |
 
 ---
 

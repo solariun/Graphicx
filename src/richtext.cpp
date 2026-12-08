@@ -46,6 +46,8 @@ RichStyle richStyle(RichColor color, std::uint8_t attrs) {
     s.color = color;
     s.rgb = rgb(255, 255, 255);
     s.attrs = attrs;
+    s.background = RichColor::Base;
+    s.bgRgb = rgb(0, 0, 0);
     return s;
 }
 
@@ -56,7 +58,8 @@ RichStyle richStyle(Rgb color, std::uint8_t attrs) {
 }
 
 bool operator==(const RichStyle& a, const RichStyle& b) {
-    if (a.color != b.color || a.attrs != b.attrs) return false;
+    if (a.color != b.color || a.attrs != b.attrs || a.background != b.background) return false;
+    if (a.background == RichColor::Custom && a.bgRgb != b.bgRgb) return false;
     return a.color != RichColor::Custom || a.rgb == b.rgb;
 }
 
@@ -74,15 +77,25 @@ Rgb richColor(const RichStyle& style, const Theme& t, Rgb base) {
     return base;
 }
 
+bool richBackground(const RichStyle& style, const Theme& t, Rgb& background) {
+    if (style.background == RichColor::Base) return false;
+    RichStyle fg = style;
+    fg.color = style.background;
+    fg.rgb = style.bgRgb;
+    background = richColor(fg, t, t.background);
+    return true;
+}
+
 // ----------------------------------------------------------------- parsing --
 
 namespace {
 
 // One open tag: its canonical name and what it does.
 struct OpenTag {
-    std::string name;    // "b", "i", ..., "good", "#" (any 24-bit colour)
+    std::string name;    // "b", "i", ..., "good", "#" (any 24-bit colour), "on" (a background)
     std::uint8_t attr;   // attribute it adds (0 = none)
     bool hasColor;       // whether it sets the colour
+    bool background;     // the colour is a background ([on ...])
     RichStyle color;     // the colour it sets
 };
 
@@ -93,8 +106,19 @@ int hexDigit(char c) {
     return -1;
 }
 
+std::string canonical(const std::string& n);
+
 // Canonical name of a tag name, or "" when it is not a tag we know.
+// "on X" (a background) is "on" when X is a colour tag ("on #203060",
+// "on accent"); a bare "on" is only valid in a close tag ([/on]).
 std::string canonical(const std::string& n) {
+    if (n == "on") return "on";
+    if (n.size() > 3 && n.compare(0, 3, "on ") == 0) {
+        const std::string c = canonical(n.substr(3));
+        if (c == "#" && n.size() == 10) return "on";
+        if (c == "text" || c == "dim" || c == "accent" || c == "good" || c == "warn" || c == "bad") return "on";
+        return std::string();
+    }
     if (n == "b" || n == "bold") return "b";
     if (n == "i" || n == "italic") return "i";
     if (n == "u" || n == "underline") return "u";
@@ -113,10 +137,17 @@ std::string canonical(const std::string& n) {
 
 // Builds the tag for an opening name (already known to be valid).
 OpenTag makeTag(const std::string& name) {
+    if (canonical(name) == "on") {  // a background: the colour of the tag after "on "
+        OpenTag t = makeTag(name.substr(3));
+        t.name = "on";
+        t.background = true;
+        return t;
+    }
     OpenTag t;
     t.name = canonical(name);
     t.attr = 0;
     t.hasColor = false;
+    t.background = false;
     t.color = richStyle();
     const std::string& c = t.name;
     if (c == "b") t.attr = Bold;
@@ -146,7 +177,10 @@ RichStyle styleOf(const std::vector<OpenTag>& stack) {
     RichStyle s = richStyle();
     for (size_t i = 0; i < stack.size(); ++i) {
         s.attrs = static_cast<std::uint8_t>(s.attrs | stack[i].attr);
-        if (stack[i].hasColor) {
+        if (stack[i].hasColor && stack[i].background) {
+            s.background = stack[i].color.color;
+            s.bgRgb = stack[i].color.rgb;
+        } else if (stack[i].hasColor) {
             s.color = stack[i].color.color;
             s.rgb = stack[i].color.rgb;
         }
@@ -219,7 +253,7 @@ std::vector<RichSpan> parseRich(const std::string& m) {
             emit(out, pending, style);
             pending.clear();
             if (!stack.empty()) stack.pop_back();
-        } else if (canon.empty() || (!closing && canon == "#" && name.size() != 7)) {
+        } else if (canon.empty() || (!closing && canon == "#" && name.size() != 7) || (!closing && name == "on")) {
             pending += '[';  // unknown: literal text
             ++i;
             continue;
@@ -395,7 +429,11 @@ std::vector<RichLine> splitRichLines(const std::vector<RichSpan>& spans) {
 int drawRichLine(Painter& p, int x, int y, const RichLine& line, const Theme& t, Rgb base, std::uint8_t baseAttrs) {
     for (size_t i = 0; i < line.size(); ++i) {
         const RichSpan& s = line[i];
-        x = p.text(x, y, s.text, richColor(s.style, t, base), static_cast<std::uint8_t>(baseAttrs | s.style.attrs));
+        Rgb bg;
+        if (richBackground(s.style, t, bg))
+            x = p.text(x, y, s.text, richColor(s.style, t, base), bg, static_cast<std::uint8_t>(baseAttrs | s.style.attrs));
+        else
+            x = p.text(x, y, s.text, richColor(s.style, t, base), static_cast<std::uint8_t>(baseAttrs | s.style.attrs));
     }
     return x;
 }

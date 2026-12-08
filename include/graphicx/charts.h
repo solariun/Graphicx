@@ -28,6 +28,13 @@
 //    gfx::ui::Timeline lanes of coloured spans along a time axis (what
 //                      happened when), with labels, a cursor, and the span
 //                      under a click selected (onSelect).
+//    gfx::ui::LogicView a logic analyzer / multi-channel oscilloscope: one
+//                      lane per channel along a shared time axis; digital
+//                      channels as levels, edges and activity shading,
+//                      analog ones as braille traces; a label column with
+//                      per-channel measurements, a division grid, cursors,
+//                      a selected channel (↑/↓, clicks) and the time under
+//                      the pointer for clicks, drags and the wheel.
 //
 //  Example
 //  -------
@@ -420,6 +427,112 @@ private:
     int labelColumns() const;
     void axis(double& a, double& b) const;
     int spanAt(int x, int y) const;
+};
+
+// A logic analyzer / multi-channel oscilloscope view.  Every channel is a
+// lane of `rows` cells along one time axis [from, to] (seconds, say),
+// with its name and an info text (measurements) in a label column on the
+// left.  The program gives each channel its samples, spread evenly over
+// the axis (ideally traceColumns() of them, one per column; any number
+// is resampled):
+//
+//   digital  values >= 0.5 are high, < 0.5 low, NaN no data.  A high
+//            level is a raised bar (▀ on the lane's top row), a low one a
+//            baseline (▁ on its bottom row), an edge │ across the lane,
+//            and more changes than fit in a column (`changes` >= 3, or
+//            several level flips among the samples of one column) the
+//            shade ▒: activity faster than the time per column.
+//   analog   a braille trace scaled into the lane between lo and hi
+//            (lo == hi: fitted to the values), with the low and high
+//            ends of every dot column joined (the envelope when the
+//            samples are denser than the dots).
+//
+// Also: a grid of `divisions` (tinted columns), cursors (tinted columns
+// with a ▲ and a label on the axis row), the selected channel highlighted
+// (↑/↓ while focused, a click on a lane; onSelect), Enter or a click on
+// the selected label (onActivate), and clicks / drags / wheel over the
+// traces reported with the time under the pointer (onMouse: cursors,
+// zoom, pan).  When the lanes do not fit, the view scrolls to keep the
+// selected channel in sight (the wheel over the labels scrolls too).
+//
+//     LogicView scope;
+//     scope.setRange(-0.001, 0).setUnits("s");
+//     LogicView::Channel d6("D6");
+//     d6.values = levels;              // 0 / 1 per column
+//     d6.info = "976Hz 25%";
+//     scope.channels.push_back(d6);
+//     LogicView::Channel a0("A0", true);
+//     a0.rows = 3;
+//     a0.values = volts;
+//     scope.channels.push_back(a0);
+//     scope.cursors.push_back(LogicView::Cursor(-0.0005, theme.warn, "A"));
+class LogicView : public Widget {
+public:
+    struct Channel {
+        Channel() : analog(false), rows(1), lo(0), hi(0), color(rgb(255, 255, 255)), useColor(false), hidden(false) {}
+        explicit Channel(const std::string& n, bool isAnalog = false)
+            : name(n), analog(isAnalog), rows(isAnalog ? 2 : 1), lo(0), hi(0), color(rgb(255, 255, 255)), useColor(false), hidden(false) {}
+        std::string name;                     // in the label column, bold
+        std::string info;                     // after the name, dim, cut to fit (measurements)
+        bool analog;                          // false: digital levels; true: a trace
+        std::vector<float> values;            // samples spread evenly over [from, to]; NaN: no data
+        std::vector<std::uint16_t> changes;   // digital, optional (same size as values): level
+                                              // changes inside each sample (>= 3: activity)
+        int rows;                             // lane height in cells (default 1; analog 2)
+        double lo, hi;                        // analog range; lo == hi: fitted to the values
+        Rgb color;                            // the trace colour when useColor
+        bool useColor;                        // default false: the theme's accent
+        bool hidden;                          // not drawn, takes no lane, not selectable
+    };
+    struct Cursor {                           // a time marked across every lane
+        Cursor(double at = 0, Rgb c = rgb(255, 255, 255), const std::string& text = std::string())
+            : t(at), color(c), label(text) {}
+        double t;
+        Rgb color;
+        std::string label;                    // on the axis row, after a ▲
+    };
+    LogicView();
+
+    std::vector<Channel> channels;
+    std::vector<Cursor> cursors;
+    double from, to;          // the time axis (default -1 .. 0); from >= to draws no traces
+    int divisions;            // grid divisions across the traces (default 10; 0: no grid)
+    std::string units;        // after the axis numbers ("s")
+    std::function<std::string(double)> formatTime;  // axis labels (default: %g and units)
+    int selected;             // highlighted channel, index into channels (-1: none)
+    int labelWidth;           // label column in cells; 0: fitted to names and infos, at most 2/5 of the width
+    bool showAxis;            // the time axis on the last row (default true)
+    int top;                  // first channel shown when the lanes do not fit (kept up to date by draw)
+    std::function<void(int)> onSelect;    // the selection moved (↑/↓, a click)
+    std::function<void(int)> onActivate;  // Enter, or a click on the selected channel's label
+    // Clicks, drags and wheel over the trace area: the time under the
+    // pointer and the channel of the lane under it (-1: the axis row).
+    std::function<void(double t, int channel, const Event& e)> onMouse;
+
+    LogicView& setRange(double a, double b) { from = a; to = b; return *this; }
+    LogicView& setUnits(const std::string& u) { units = u; return *this; }
+    LogicView& setDivisions(int n) { divisions = n; return *this; }
+
+    // Where the traces are, in widget-local cells (right of the labels,
+    // above the axis), and how many columns that is now.
+    Rect traceArea() const;
+    int traceColumns() const { return traceArea().width; }
+    double timeAt(int column) const;      // the time at the middle of a trace column
+    int columnOf(double t) const;         // the trace column of a time (may be outside)
+    int channelAt(int y) const;           // the channel of a local row (-1: none)
+
+    // Every visible lane and the axis row; width as offered.
+    Extent preferredSize(int availableWidth, int availableHeight) const;
+    bool focusable() const { return enabled; }
+    void draw(Painter& p, const Theme& t, bool focused);
+    bool handle(const Event& e);
+
+private:
+    int labelColumns(int width) const;
+    void keepSelectedVisible(int laneRows);
+    void drawDigital(Painter& p, const Theme& t, const Channel& c, int x0, int y0, int w, Rgb color) const;
+    void drawAnalog(Painter& p, const Channel& c, int x0, int y0, int w, Rgb color) const;
+    void select(int index);
 };
 
 }  // namespace ui

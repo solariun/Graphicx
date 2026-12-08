@@ -33,12 +33,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
 #include "graphicx/charts.h"
 #include "graphicx/export.h"
 #include "graphicx/image_io.h"
+#include "graphicx/layout.h"
 #include "graphicx/png.h"
 #include "graphicx/testing.h"
 
@@ -59,6 +61,12 @@ std::string c2s(Rgb c) {
     char b[32];
     std::snprintf(b, sizeof(b), "#%02x%02x%02x", c.r, c.g, c.b);
     return b;
+}
+
+std::string num(int v) {
+    char s[32];
+    std::snprintf(s, sizeof(s), "%d", v);
+    return s;
 }
 
 std::string i2s(int a, int b) {
@@ -593,6 +601,104 @@ void testTimeline() {
     check(screen.contains("L2"), "timeline: fitted to its spans");
 }
 
+// LogicView: digital levels / edges / activity, an analog trace, labels
+// and infos, grid, cursors, axis, selection by keys and clicks, onMouse
+// with the time under the pointer, scrolling to the selected lane.
+void testLogicView() {
+    App app;
+    const Theme& t = app.theme();
+    LogicView lv;
+    lv.setRange(-10, 0).setUnits("s").setDivisions(5);
+    LogicView::Channel d("D6");
+    d.info = "1kHz";
+    for (int i = 0; i < 40; ++i) d.values.push_back(i < 10 ? 0.f : i < 20 ? 1.f : 0.f);  // low, high, low
+    d.changes.assign(40, 0);
+    d.changes[9] = 1;   // rise at the end of sample 9
+    d.changes[19] = 1;  // fall at the end of sample 19
+    for (int i = 30; i < 35; ++i) d.changes[i] = 4;  // fast activity
+    lv.channels.push_back(d);
+    LogicView::Channel a("A0", true);
+    a.rows = 2;
+    for (int i = 0; i < 40; ++i) a.values.push_back(static_cast<float>(i));  // a ramp
+    lv.channels.push_back(a);
+    LogicView::Channel h("hidden");
+    h.hidden = true;
+    lv.channels.push_back(h);
+    LogicView::Channel v("var", true);
+    v.rows = 1;
+    v.values.assign(40, std::numeric_limits<float>::quiet_NaN());
+    lv.channels.push_back(v);
+    lv.cursors.push_back(LogicView::Cursor(-5, t.warn, "A"));
+    int selectedCb = -2, activated = -1, mouseCh = -9;
+    double mouseT = 1e9;
+    lv.onSelect = [&](int i) { selectedCb = i; };
+    lv.onActivate = [&](int i) { activated = i; };
+    lv.onMouse = [&](double tt, int ch, const Event&) { mouseT = tt; mouseCh = ch; };
+    app.setLayout(column().add(lv, flex()));
+    TestScreen screen(app, 50, 5);
+    check(lv.traceArea().x == 8, "logicview: label column fitted to the longest name + info", num(lv.traceArea().x));
+    lv.labelWidth = 10;
+    screen.frame();
+    const Rect tr = lv.traceArea();
+    check(tr.x == 10 && tr.width == 40 && tr.height == 4 && lv.traceColumns() == 40, "logicview: a fixed label column", i2s(tr.x, tr.width));
+    check(screen.row(0).find("D6 1kHz") == 0 && screen.row(1).find("A0") == 0 && screen.text().find("hidden") == std::string::npos,
+          "logicview: names, infos, hidden channel left out", screen.text());
+    const int x0 = tr.x;
+    check(screen.at(x0 + 2, 0).ch == 0x2581 && screen.at(x0 + 15, 0).ch == 0x2580 && screen.at(x0 + 9, 0).ch == 0x2502 &&
+              screen.at(x0 + 19, 0).ch == 0x2502 && screen.at(x0 + 31, 0).ch == 0x2592,
+          "logicview: low ▁, high ▀, edges │, activity ▒", screen.row(0));
+    check(screen.at(x0 + 15, 0).fg == t.accent, "logicview: theme accent by default");
+    // The ramp: the left end low in the lane, the right end high.
+    bool leftLow = screen.at(x0, 2).ch != ' ' && screen.at(x0, 1).ch == ' ';
+    bool rightHigh = screen.at(x0 + 39, 1).ch != ' ';
+    check(leftLow && rightHigh, "logicview: analog trace rises across a two-row lane", screen.row(1) + "|" + screen.row(2));
+    check(screen.row(3).find("var") == 0 && (screen.row(3).size() <= 10 || screen.row(3).substr(10).find_first_not_of(' ') == std::string::npos),
+          "logicview: NaN samples draw nothing", screen.row(3));
+    check(screen.row(4).find("-10s") != std::string::npos && screen.row(4).find("-2s") != std::string::npos && screen.row(4).find("t/s") == 0,
+          "logicview: axis labels at the divisions", screen.row(4));
+    const int cc = lv.columnOf(-5);
+    check(cc == 20 && screen.at(x0 + cc, 4).ch == 0x25B2 && screen.at(x0 + cc + 1, 4).ch == 'A', "logicview: cursor ▲ and label on the axis",
+          screen.row(4));
+    check(screen.at(x0 + cc, 0).bg != screen.at(x0 + cc + 2, 0).bg, "logicview: cursor column tinted");
+    check(screen.row(4).find("-8s") != std::string::npos && screen.row(4).find("-6s") == std::string::npos,
+          "logicview: an axis label that would run into a cursor's mark is left out", screen.row(4));
+    check(screen.at(x0 + 8, 3).bg != screen.at(x0 + 7, 3).bg, "logicview: grid division tinted");
+    // Selection: keys skip the hidden channel.
+    app.focus(lv);
+    screen.key(terminal::KeyDown);
+    check(lv.selected == 0 && selectedCb == 0, "logicview: ↓ selects the first channel");
+    screen.key(terminal::KeyDown);
+    screen.key(terminal::KeyDown);
+    check(lv.selected == 3 && selectedCb == 3, "logicview: ↓ skips a hidden channel");
+    check(screen.at(0, 3).bg == t.focus, "logicview: selected label highlighted while focused");
+    screen.key(terminal::KeyEnter);
+    check(activated == 3, "logicview: Enter activates the selected channel");
+    screen.click(1, 0);
+    check(lv.selected == 0 && selectedCb == 0, "logicview: a click on a label selects");
+    screen.click(1, 0);
+    check(activated == 0, "logicview: a click on the selected label activates");
+    screen.click(x0 + 30, 1);
+    check(lv.selected == 1 && mouseCh == 1 && std::fabs(mouseT - lv.timeAt(30)) < 1e-9 && std::fabs(mouseT - (-2.375)) < 1e-9,
+          "logicview: a click on a trace selects it and reports the time under it");
+    screen.wheel(x0 + 5, 4, true);
+    check(mouseCh == -1, "logicview: wheel over the axis reports no channel");
+    // Scrolling: lanes that do not fit follow the selection.
+    screen.resize(50, 3);
+    lv.selected = 3;
+    screen.frame();
+    check(lv.top > 0 && screen.row(0).find("var") == 0 && lv.channelAt(0) == 3 && screen.row(1).find("A0") == std::string::npos,
+          "logicview: scrolls to keep the selected lane in sight", screen.text());
+    // Resampling: more samples than columns still shows the activity.
+    LogicView::Channel dense("fast");
+    for (int i = 0; i < 4000; ++i) dense.values.push_back(i % 2 ? 1.f : 0.f);
+    lv.channels.assign(1, dense);
+    lv.selected = -1;
+    lv.top = 0;
+    screen.frame();
+    check(screen.at(lv.traceArea().x + 5, 0).ch == 0x2592, "logicview: dense samples become activity shading", screen.row(0));
+    check(lv.preferredSize(50, 10).height == 2, "logicview: preferred height is lanes plus axis");
+}
+
 int main() {
     testScreenshot();
     testScreenshotWidget();
@@ -603,6 +709,7 @@ int main() {
     testGauge();
     testScatter();
     testTimeline();
+    testLogicView();
     sampleScreen();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

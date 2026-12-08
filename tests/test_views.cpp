@@ -421,8 +421,43 @@ void testLevelMeter() {
 
 }  // namespace
 
+// [on COLOUR] backgrounds: parsed into RichStyle::background, drawn as the
+// cells' background, other cells keep theirs, unknown "on" forms are text.
+void testRichBackground() {
+    std::vector<RichSpan> s = parseRich("a[on #203060]b[/on]c");
+    check(s.size() == 3 && s[1].text == "b" && s[1].style.background == RichColor::Custom && s[1].style.bgRgb == rgb(0x20, 0x30, 0x60) &&
+              s[0].style.background == RichColor::Base && s[2].style.background == RichColor::Base,
+          "rich bg: [on #rrggbb]..[/on] sets a background span");
+    s = parseRich("[on accent][bad]X[/bad]Y[/on]");
+    check(s.size() == 2 && s[0].style.background == RichColor::Accent && s[0].style.color == RichColor::Bad &&
+              s[1].style.background == RichColor::Accent && s[1].style.color == RichColor::Base,
+          "rich bg: a background and a colour nest independently");
+    s = parseRich("[#ff0000][on #00ff00]Z[/#]W");
+    check(s.size() == 2 && s[0].style.color == RichColor::Custom && s[1].style.color == RichColor::Base &&
+              s[1].style.background == RichColor::Custom,
+          "rich bg: [/#] closes the colour, not the background");
+    check(stripRich("[on]x[on #12]y[on purple]z") == "[on]x[on #12]y[on purple]z", "rich bg: bare or unknown [on ...] stays as text",
+          stripRich("[on]x[on #12]y[on purple]z"));
+    check(parseRich("[on dim]q").front().style != parseRich("[on good]q").front().style, "rich bg: styles with other backgrounds differ");
+
+    App app;
+    Theme t = theme("amber");
+    RichLabel label("ab[on #112233][#ffffff]cd[/][/on]ef");
+    app.setLayout(column().add(label, fixed(1)));
+    TestScreen screen(app, 12, 1);
+    check(screen.row(0) == "abcdef", "rich bg: text unchanged", screen.row(0));
+    check(screen.at(2, 0).bg == rgb(0x11, 0x22, 0x33) && screen.at(3, 0).bg == rgb(0x11, 0x22, 0x33) && screen.at(2, 0).fg == rgb(255, 255, 255),
+          "rich bg: tagged cells get the background", hexOf(screen.at(2, 0).bg));
+    check(screen.at(1, 0).bg == screen.at(4, 0).bg && screen.at(1, 0).bg != rgb(0x11, 0x22, 0x33), "rich bg: other cells keep theirs");
+    Rgb bg;
+    check(richBackground(richStyle(), t, bg) == false, "rich bg: richBackground false without a background");
+    RichStyle st = parseRich("[on warn]x").front().style;
+    check(richBackground(st, t, bg) && bg == t.warn, "rich bg: a theme role resolves in the theme");
+}
+
 int main() {
     testRichText();
+    testRichBackground();
     testTextView();
     testStripView();
     testRasterView();
