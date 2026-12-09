@@ -2320,7 +2320,22 @@ cpu.setRange(0, 100).setZones(70, 90).setLabel("CPU").setUnits("%");
 cpu.setValue(42);
 gfx::ui::Gauge battery;
 battery.setZones(30, 15).setReversed().setStyle(gfx::ui::Gauge::Style::Arc);
+gfx::ui::Gauge target;  // a value the user types: click it, type, Enter
+target.setRange(0, 8000).setUnits(" rpm").setEditable();
+target.setValidator([](double v) { return v == (long)v ? std::string() : std::string("whole rpm only"); });
+target.setOnChange([](double v) { /* use v */ });
 ```
+
+**Typing the value** (`setEditable`, off by default): a click on the value,
+Enter, or a digit typed while the gauge has the focus opens it (the current
+number filled in; a digit starts afresh). Enter takes the text only when it
+is valid — an optional sign, digits, at most one `.` or `,`, optionally the
+gauge's own units; finite; inside min ... max, both included; accepted by the
+validator — and then sets `value` and calls `onChange`. Anything else is
+refused: the field turns red and the reason ("not a number", "below 0%",
+"above 100%", the validator's text) shows in the label's place; the value
+never changes. Esc cancels; leaving the field keeps a valid entry and drops
+a refused one. At most 32 characters.
 
 | Member | Meaning |
 |--------|---------|
@@ -2339,11 +2354,17 @@ battery.setZones(30, 15).setReversed().setStyle(gfx::ui::Gauge::Style::Arc);
 | `Gauge& setSweep(double degrees)` | arc length 30-360 (default 240) |
 | `Gauge& setTicks(int count)` | tick divisions (0 = none, default) |
 | `Gauge& setColor(Rgb c)` | a fixed needle / arc colour |
+| `Gauge& setEditable(bool on = true)` | the value can be typed (default false; field `editable`) |
+| `Gauge& setOnChange(std::function<void(double)> f)` | a typed value was taken (field `onChange`) |
+| `Gauge& setValidator(std::function<std::string(double)> f)` | the program's own check: why refused, or `""` (field `validator`) |
+| `std::string check(const std::string& text, double& out) const` | `""` and the number, or why `text` is refused |
+| `bool editing() const`, `const std::string& editText() const`, `const std::string& editError() const` | the edit in progress and why the last Enter was refused |
+| `void beginEdit()`, `void cancelEdit()`, `bool commitEdit()` | open, drop, take (true: taken) |
 | `std::string valueText() const` | formatted value + units |
 | `Rgb zoneColor(double v, const Theme& theme) const` | good / warn / bad colour of a value |
 | `double fraction() const` | value as 0-1 of the range (NaN stays NaN) |
 | fields `min, max, value, warnAt, badAt, reversed, label, units, format, showLimits, style, sweep, ticks, useColor, color` | behind the setters |
-| Widget overrides | `preferredSize` (20 x 8), `draw` |
+| Widget overrides | `preferredSize` (20 x 8), `draw`, `handle`, `focusable` (when editable) |
 
 ### Scatter
 

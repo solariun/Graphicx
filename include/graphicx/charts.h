@@ -318,6 +318,40 @@ public:
         return *this;
     }
 
+    // ---- typing the value (D15; off by default: a gauge that shows a
+    // measurement stays read-only)
+    // A click on the value, Enter, or a digit typed while focused opens it
+    // for editing; Enter takes it only when check() accepts it (then
+    // `value` is set and onChange runs); a refused entry stays, in the bad
+    // colour, its reason in the label's place; Esc cancels.
+    Gauge& setEditable(bool on = true) {
+        editable = on;
+        if (!on) cancelEdit();
+        return *this;
+    }
+    Gauge& setOnChange(std::function<void(double)> f) {
+        onChange = f;
+        return *this;
+    }
+    // The program's own check of a typed number already in range: why it
+    // is refused ("only whole numbers"), or "" to accept it.
+    Gauge& setValidator(std::function<std::string(double)> f) {
+        validator = f;
+        return *this;
+    }
+    // Checks `text` as a typed value: "" and the number in `out`, or why it
+    // is refused ("not a number", "below 0", "above 100", the validator's
+    // reason).  Accepted: an optional sign, digits with at most one point
+    // ("." or ","), then optionally the units; spaces and the units' case
+    // ignored; finite; min <= v <= max (whichever is larger).
+    std::string check(const std::string& text, double& out) const;
+    bool editing() const { return editing_; }
+    const std::string& editText() const { return edit_; }
+    const std::string& editError() const { return error_; }  // why the last Enter was refused ("" = none)
+    void beginEdit();      // the current number filled in
+    void cancelEdit();
+    bool commitEdit();     // true: taken (value set, onChange run)
+
     // ---- helpers
     // The text drawn in the middle (formatted value + units).
     std::string valueText() const;
@@ -327,10 +361,15 @@ public:
     double fraction() const;
 
     Extent preferredSize(int availableWidth, int availableHeight) const;
+    bool focusable() const { return editable && enabled; }
     void draw(Painter& p, const Theme& t, bool focused);
+    bool handle(const Event& e);
 
     // ---- the fields behind the setters (may also be set directly)
     double min, max, value;   // range and value (defaults 0, 100, 0)
+    bool editable;            // the value can be typed (default false)
+    std::function<void(double)> onChange;               // a typed value was taken
+    std::function<std::string(double)> validator;       // the program's own check ("" = accept)
     double warnAt, badAt;     // zone starts (NaN = none)
     bool reversed;            // low values are the bad ones
     std::string label, units;
@@ -342,6 +381,13 @@ public:
     int ticks;
     bool useColor;
     Rgb color;
+
+private:
+    bool editing_;
+    std::string edit_, error_;
+    int valueRow_;  // the row the value was last drawn on (-1 = not yet)
+    static const std::size_t kMaxEdit = 32;  // characters typed at most
+    static const int kEditDecimals = 6;      // decimals in the number filled in at most
 };
 
 // ---------------------------------------------------------------- Scatter --

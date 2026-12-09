@@ -33,7 +33,12 @@
 #include "graphicx/charts.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 #include <cstdio>
 #include <limits>
 
@@ -252,7 +257,151 @@ Gauge::Gauge()
       sweep(240),
       ticks(0),
       useColor(false),
-      color(rgb(255, 255, 255)) {}
+      color(rgb(255, 255, 255)),
+      editing_(false),
+      valueRow_(-1) {
+    editable = false;
+}
+
+// ------------------------------------------------ typing the value (D15) --
+
+namespace {
+
+std::string lowerTrim(const std::string& s) {
+    std::size_t a = 0, b = s.size();
+    while (a < b && s[a] == ' ') ++a;
+    while (b > a && s[b - 1] == ' ') --b;
+    std::string o = s.substr(a, b - a);
+    for (std::size_t i = 0; i < o.size(); ++i) o[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(o[i])));
+    return o;
+}
+
+}  // namespace
+
+std::string Gauge::check(const std::string& text, double& out) const {
+    std::string t = lowerTrim(text);
+    const std::string u = lowerTrim(units);
+    if (!u.empty() && t.size() > u.size() && t.compare(t.size() - u.size(), u.size(), u) == 0) t = lowerTrim(t.substr(0, t.size() - u.size()));
+    // An optional sign, digits with at most one point, nothing else.
+    std::string n;
+    std::size_t i = 0, digits = 0, points = 0;
+    if (i < t.size() && (t[i] == '-' || t[i] == '+')) n += t[i++];
+    for (; i < t.size(); ++i) {
+        const char c = t[i];
+        if (c >= '0' && c <= '9') {
+            n += c;
+            ++digits;
+        } else if ((c == '.' || c == ',') && points == 0) {
+            n += '.';
+            ++points;
+        } else {
+            return "not a number";
+        }
+    }
+    if (digits == 0) return "not a number";
+    // The C locale whatever the program's: the point is always '.'.
+    std::istringstream in(n);
+    in.imbue(std::locale::classic());
+    double v = 0;
+    in >> v;
+    if (in.fail() || in.peek() != std::char_traits<char>::eof() || !std::isfinite(v)) return "not a number";
+    const double lo = std::min(min, max), hi = std::max(min, max);
+    const auto bound = [this](double b) { return (format ? format(b) : formatNumber(b)) + units; };
+    if (v < lo) return "below " + bound(lo);
+    if (v > hi) return "above " + bound(hi);
+    if (validator) {
+        const std::string why = validator(v);
+        if (!why.empty()) return why;
+    }
+    out = v;
+    return std::string();
+}
+
+void Gauge::beginEdit() {
+    if (!editable) return;
+    editing_ = true;
+    error_.clear();
+    edit_.clear();
+    if (std::isfinite(value)) {
+        // Plain digits (never an exponent, which check() refuses), up to 6
+        // decimals, trailing zeros dropped; the C locale's '.'.
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::fixed << std::setprecision(kEditDecimals) << value;
+        edit_ = out.str();
+        if (edit_.find('.') != std::string::npos) {
+            while (edit_[edit_.size() - 1] == '0') edit_.erase(edit_.size() - 1);
+            if (edit_[edit_.size() - 1] == '.') edit_.erase(edit_.size() - 1);
+        }
+        if (edit_ == "-0") edit_ = "0";
+        if (edit_.size() > kMaxEdit) edit_.clear();
+    }
+}
+
+void Gauge::cancelEdit() {
+    editing_ = false;
+    edit_.clear();
+    error_.clear();
+}
+
+bool Gauge::commitEdit() {
+    if (!editing_) return false;
+    double v = 0;
+    const std::string why = check(edit_, v);
+    if (!why.empty()) {
+        error_ = why;  // (stays open: the user sees why and fixes it)
+        return false;
+    }
+    value = v;
+    cancelEdit();
+    if (onChange) onChange(v);
+    return true;
+}
+
+bool Gauge::handle(const Event& e) {
+    if (!editable || !enabled) return false;
+    if (e.type == terminal::EventType::Mouse) {
+        if (e.action != terminal::MouseAction::Press || e.button != terminal::MouseButton::Left) return e.action == terminal::MouseAction::Release;
+        if (!editing_ && valueRow_ >= 0 && e.y == valueRow_) beginEdit();  // a click on the value
+        return true;
+    }
+    if (e.type != terminal::EventType::Key || e.ctrl || e.alt) return false;
+    if (!editing_) {
+        if (e.isKey(terminal::KeyEnter)) {
+            beginEdit();
+            return true;
+        }
+        if ((e.key >= '0' && e.key <= '9') || e.key == '-' || e.key == '+' || e.key == '.' || e.key == ',') {
+            beginEdit();
+            edit_ = std::string(1, static_cast<char>(e.key));  // (a digit starts afresh)
+            return true;
+        }
+        return false;
+    }
+    if (e.isKey(terminal::KeyEnter)) {
+        commitEdit();
+        return true;
+    }
+    if (e.isKey(terminal::KeyEscape)) {
+        cancelEdit();
+        return true;
+    }
+    if (e.isKey(terminal::KeyBackspace)) {
+        if (!edit_.empty()) edit_.erase(edit_.size() - 1);
+        error_.clear();
+        return true;
+    }
+    if (e.isKey(terminal::KeyTab) || e.isKey(terminal::KeyBackTab)) {
+        if (!commitEdit()) cancelEdit();  // (never a refused value)
+        return false;                     // the focus moves on
+    }
+    if (e.key >= 0x20 && e.key < 0x7f) {  // printable ASCII: digits, sign, point, units
+        if (edit_.size() < kMaxEdit) edit_ += static_cast<char>(e.key);
+        error_.clear();
+        return true;
+    }
+    return false;
+}
 
 std::string Gauge::valueText() const {
     if (std::isnan(value)) return noValue;
@@ -278,7 +427,8 @@ double Gauge::fraction() const {
 
 Extent Gauge::preferredSize(int, int) const { return extent(20, showLimits ? 9 : 8); }
 
-void Gauge::draw(Painter& p, const Theme& t, bool) {
+void Gauge::draw(Painter& p, const Theme& t, bool focused) {
+    if (editing_ && !focused && !commitEdit()) cancelEdit();  // left the field: a valid entry is taken, a refused one dropped
     const int W = p.width(), H = p.height();
     if (W < 3 || H < 2) return;
     const double s = std::max(30.0, std::min(360.0, sweep));
@@ -350,6 +500,19 @@ void Gauge::draw(Painter& p, const Theme& t, bool) {
         const int hx = static_cast<int>((cx + r * halfWidth) / 2);
         p.text(std::max(0, lx - columns(lo) / 2), endRow, lo, t.dim);
         p.text(std::min(W - columns(hi), hx - columns(hi) / 2 + 1), endRow, hi, t.dim);
+    }
+    valueRow_ = valueRow;
+    if (editing_) {
+        // The typed text in a field; refused: the bad colour, the reason below.
+        const std::string shown = edit_ + units;
+        const int fw = std::max(4, std::min(W, columns(shown) + 2));
+        const Rect field = rect((W - fw) / 2, valueRow, fw, 1);
+        const Rgb bg = error_.empty() ? lerp(t.panel, t.focus, 0.18) : lerp(t.panel, t.bad, 0.35);
+        p.fill(field, bg);
+        p.text(rect(field.x + 1, field.y, std::max(1, field.width - 1), 1), shown, error_.empty() ? t.text : t.bad, Align::Left, Bold);
+        if (focused && app()) app()->setCursor(p.area().x + field.x + 1 + columns(edit_), p.area().y + valueRow);
+        if (labelRow < H) p.text(rect(0, labelRow, W, 1), error_.empty() ? label : error_, error_.empty() ? t.text : t.bad, Align::Center);
+        return;
     }
     p.text(rect(0, valueRow, W, 1), valueText(), useColor ? color : t.accent, Align::Center, Bold);
     if (!label.empty() && labelRow < H) p.text(rect(0, labelRow, W, 1), label, t.text, Align::Center);

@@ -472,7 +472,7 @@ started.
 | <img src="docs/img/examples/ui-actions-menus.png" width="320" alt="ui-actions-menus"> | `ui-actions-menus` | actions with keys, a toolbar with menus, a right-click menu, generated help |
 | <img src="docs/img/examples/ui-controls.png" width="320" alt="ui-controls"> | `ui-controls` | every input control: drop-down, spin box, slider, toggles, radio groups, check list, closable tabs |
 | <img src="docs/img/examples/ui-log-viewer.png" width="320" alt="ui-log-viewer"> | `ui-log-viewer` | a `TextView` that follows its tail, coloured markup, filtering |
-| <img src="docs/img/examples/ui-charts.png" width="320" alt="ui-charts"> | `ui-charts` | `Plot` with markers and bands, `BarChart`, `Heatmap`, `Gauge` styles |
+| <img src="docs/img/examples/ui-charts.png" width="320" alt="ui-charts"> | `ui-charts` | `Plot` with markers and bands, `BarChart`, `Heatmap`, `Gauge` styles; the RPM gauge takes a typed value (click it), checked against its range |
 | <img src="docs/img/examples/ui-dashboard.png" width="320" alt="ui-dashboard"> | `ui-dashboard` | gauges, level meters, sparklines, plots and a heatmap fed by timers |
 | <img src="docs/img/examples/ui-spectrum.png" width="320" alt="ui-spectrum"> | `ui-spectrum` | a pretend radio: spectrum, waterfall and S-meter, tuned with the mouse |
 | <img src="docs/img/examples/ui-file-browser.png" width="320" alt="ui-file-browser"> | `ui-file-browser` | a lazily loaded `TreeView`, a sortable `Table`, details in a `KeyValue` |

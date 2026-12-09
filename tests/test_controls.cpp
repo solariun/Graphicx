@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "graphicx/charts.h"
 #include "graphicx/controls.h"
 #include "graphicx/form.h"
 #include "graphicx/layout.h"
@@ -109,6 +110,117 @@ void testDropdown() {
     check(!d.isOpen() && d.selected == 1, "dropdown: a click outside closes the list");
     d.select(7);
     check(d.selected == 1 && d.value() == "Normal", "dropdown: select() ignores bad indices; value() is the text");
+}
+
+// ------------------------------------------------- Gauge: typed values --
+
+// The row of a TestScreen holding `text` (-1 = none).
+int rowOf(TestScreen& screen, const std::string& text) {
+    for (int y = 0; y < 30; ++y)
+        if (screen.row(y).find(text) != std::string::npos) return y;
+    return -1;
+}
+
+void testGaugeEdit() {
+    App app;
+    Gauge g;
+    g.setRange(0, 100).setValue(42).setUnits("%").setLabel("Volume");
+    int changes = 0;
+    double last = -1;
+    g.setOnChange([&](double v) {
+        ++changes;
+        last = v;
+    });
+    g.bounds = rect(0, 0, 24, 10);
+    app.add(g);
+    TestScreen screen(app, 30, 12);
+    const int row = rowOf(screen, "42%");
+    check(row >= 0, "gauge: the value is drawn", screen.text());
+    screen.click(12, row);
+    screen.type("7");
+    check(!g.editing() && g.value == 42, "gauge: not editable by default (a click and typing change nothing)", num(g.value));
+
+    g.setEditable(true);
+    screen.click(12, row);
+    check(g.editing() && g.editText() == "42", "gauge editable: a click on the value opens it, the number filled in", g.editText());
+    screen.key(terminal::KeyBackspace);
+    screen.key(terminal::KeyBackspace);
+    screen.type("150");
+    screen.key(terminal::KeyEnter);
+    check(g.editing() && g.value == 42 && changes == 0 && g.editError() == "above 100%" && screen.contains("above 100%"),
+          "gauge: 150 refused (above 100%): the value stays, the reason shown, still editing", g.editError());
+    screen.key(terminal::KeyEscape);
+    check(!g.editing() && g.value == 42 && screen.contains("42%") && screen.contains("Volume"), "gauge: Esc cancels");
+
+    struct Bad {
+        const char* typed;
+        const char* why;
+    } bad[] = {{"-5", "below 0%"}, {"abc", "not a number"}, {"12abc", "not a number"}, {"1e3", "not a number"}, {"1.2.3", "not a number"},
+               {"", "not a number"},  {"-", "not a number"},  {"5 dB", "not a number"}};
+    int refused = 0;
+    for (std::size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        screen.key(terminal::KeyEnter);  // (opens it)
+        while (!g.editText().empty()) screen.key(terminal::KeyBackspace);
+        screen.type(bad[i].typed);
+        screen.key(terminal::KeyEnter);
+        if (g.editing() && g.editError() == bad[i].why && g.value == 42) ++refused;
+        else std::printf("      \"%s\": %s\n", bad[i].typed, g.editError().c_str());
+        screen.key(terminal::KeyEscape);
+    }
+    check(refused == 8 && changes == 0, "gauge: -5, abc, 12abc, 1e3, 1.2.3, empty, a sign alone, other units: all refused, the value untouched");
+
+    screen.type("75 %");  // (a digit starts afresh; the units, spaced, accepted)
+    screen.key(terminal::KeyEnter);
+    check(!g.editing() && g.value == 75 && changes == 1 && last == 75 && screen.contains("75%"), "gauge: \"75 %\" taken, onChange once", num(g.value));
+    screen.type("33,5");
+    screen.key(terminal::KeyEnter);
+    check(g.value == 33.5, "gauge: a comma as the point", num(g.value));
+    screen.type("100");
+    screen.key(terminal::KeyEnter);
+    screen.type("0");
+    screen.key(terminal::KeyEnter);
+    check(g.value == 0 && changes == 4, "gauge: min and max themselves accepted");
+
+    g.setValidator([](double v) { return v == static_cast<int>(v) ? std::string() : std::string("whole numbers only"); });
+    screen.type("10.5");
+    screen.key(terminal::KeyEnter);
+    check(g.editing() && g.editError() == "whole numbers only" && g.value == 0, "gauge: the program's own check refuses 10.5 with its reason");
+    screen.key(terminal::KeyBackspace);
+    screen.key(terminal::KeyBackspace);
+    screen.key(terminal::KeyEnter);
+    check(!g.editing() && g.value == 10, "gauge: then 10 is taken", num(g.value));
+
+    // Leaving the field: a valid entry is taken, a refused one dropped.
+    Button other("Other");
+    other.bounds = rect(0, 11, 10, 1);
+    app.add(other);
+    screen.type("200");
+    screen.key(terminal::KeyTab);
+    check(!g.editing() && g.value == 10, "gauge: Tab with a refused entry: dropped, the value stays", num(g.value));
+    app.focus(g);
+    screen.type("20");
+    screen.key(terminal::KeyTab);
+    check(!g.editing() && g.value == 20, "gauge: Tab with a valid entry: taken", num(g.value));
+
+    std::string longText(60, '9');
+    app.focus(g);
+    screen.type(longText);
+    check(g.editText().size() == 32, "gauge: at most 32 characters typed");
+    screen.key(terminal::KeyEscape);
+
+    Gauge big;  // the number filled in never has an exponent (which check() would refuse)
+    big.setRange(0, 100000).setEditable(true).setValue(12345.5);
+    big.beginEdit();
+    check(big.editText() == "12345.5" && big.commitEdit() && big.value == 12345.5, "gauge: 12345.5 filled in as plain digits and taken back", big.editText());
+    big.setValue(-0.0).setRange(-1, 1);
+    big.beginEdit();
+    check(big.editText() == "0", "gauge: -0 filled in as 0", big.editText());
+
+    Gauge r;  // a range given high to low
+    r.setRange(100, 0).setEditable(true).setValue(10);
+    r.beginEdit();
+    double v = 0;
+    check(r.check("50", v).empty() && v == 50 && r.check("150", v) == "above 100", "gauge: a range given high to low still checks 0 ... 100");
 }
 
 // ----------------------------------------------------------------- SpinBox --
@@ -655,6 +767,7 @@ int main() {
     testDropdown();
     testButtonUnpadded();
     testSpinBox();
+    testGaugeEdit();
     testCheckList();
     testTreeView();
     testKeyValue();

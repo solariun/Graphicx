@@ -910,7 +910,7 @@ int main() {
 |--------|-------|--------------|
 | `Plot` | lines or filled areas, with axes, grid, markers and bands | `series[i].y` (a `std::vector<double>`) |
 | `Waterfall` | a scrolling colour picture of rows of values (a spectrogram) | `addRow(std::vector<float>)`; `low` / `high` set the colour range |
-| `Gauge` | a round dial with colour zones | `setValue()`; `setRange()`, `setZones()`, `setLabel()`, `setUnits()` |
+| `Gauge` | a round dial with colour zones; optionally a value the user types (checked against the range) | `setValue()`; `setRange()`, `setZones()`, `setLabel()`, `setUnits()`; `setEditable()`, `setOnChange()`, `setValidator()` |
 | `Heatmap` | a grid of values as colours | `setData(columns, rows, values)`, `setValue(column, row, v)` |
 | `Scatter` | points on a square plane (a constellation), coloured by density | `points` (`{x, y}`); `setRange()`, `setReferences()` |
 | `Timeline` | lanes of spans along a time axis; click a span | `lanes`, `spans` (`Span(start, end, lane, label)`); `setRange()`, `setCursor()`, `onSelect` |

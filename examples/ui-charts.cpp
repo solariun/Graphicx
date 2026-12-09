@@ -113,6 +113,11 @@ int main() {
         .setStyle(Gauge::Style::Arc);
     dial.setRange(0, 8000).setValue(3200).setLabel("RPM").setSweep(300).setTicks(8).setColor(gfx::hex(0xff60a0))
         .setFormat([](double v) { return fmt("%.0f", v); });
+    // A gauge you can type into: click its value (or Tab to it and press
+    // Enter), type, Enter.  Only whole RPM from 0 to 8000 are taken; a
+    // refused value turns red with the reason.
+    dial.setEditable().setValidator([](double v) { return v == static_cast<long>(v) ? std::string() : std::string("whole RPM only"); });
+    dial.setOnChange([&](double v) { app.notify("RPM set to " + fmt("%.0f", v), 2); });
 
     Panel plotBox("Plot: series, band, markers (click it)"), barBox("BarChart"), heatBox("Heatmap (hover / click)"),
         gaugeBox("Gauges");
