@@ -5,10 +5,24 @@
 #   make test       build and run the unit tests
 #   make screenshots  every example's screen as docs/img/examples/<name>.png (gfx-snap)
 #   make clean
+#   UPDATE=0        do not sync / update the git submodules first (every make
+#                   does by default, recursively, in a git checkout)
 #
 # Outputs: build/libgraphicx.a, bin/gfx-convert, bin/gfx-play, bin/example-*
 # To use the library elsewhere: add -I<graphicx>/include and link
 # build/libgraphicx.a (or compile the files in src/ into your project).
+
+# Submodules: every `make` syncs and updates them (recursively) first, as
+# `git submodule sync --recursive` and `git submodule update --init --recursive`;
+# `make UPDATE=0` leaves them alone.  Only in a git checkout (.git, a directory
+# or, inside another project, a file); offline it warns and builds as it is.
+UPDATE ?= 1
+ifeq ($(UPDATE),1)
+ifneq ($(wildcard .git),)
+$(info submodules: git submodule sync / update --init --recursive (make UPDATE=0 skips))
+SUBMODULES_UPDATED := $(shell git submodule sync --recursive >/dev/null 2>&1; git submodule update --init --recursive >/dev/null 2>&1 || echo "warning: git submodule update failed (offline?); building with the submodules as they are; UPDATE=0 skips this" >&2)
+endif
+endif
 
 CXX      ?= c++
 CXXFLAGS ?= -O2
