@@ -34,7 +34,7 @@ Conventions used below:
 - [png.h](#pngh): [encodePng, savePng, zlibCompress](#encodepng-savepng-zlibcompress)
 - [terminal.h](#terminalh): [Size, size, isTerminal](#size-size-isterminal), [Key](#key), [EventType, MouseButton, MouseAction](#eventtype-mousebutton-mouseaction), [Event](#event), [parseEvent, keyName](#parseevent-keyname), [Session](#session)
 - [ui.h](#uih): [Attr](#attr), [Cell](#cell), [UTF-8 helpers](#utf-8-helpers), [Surface](#surface), [Border](#border), [PixelMode](#pixelmode), [Painter](#painter), [DotCanvas](#dotcanvas), [renderLines](#renderlines), [Display](#display), [Extent](#extent), [Size (layout sizes)](#size-layout-sizes), [splitRows, splitColumns, centered](#splitrows-splitcolumns-centered)
-- [widgets.h](#widgetsh): [Widget](#widget), [Tone](#tone), [App](#app), displays: [Label](#label), [Panel](#panel), [Separator](#separator), [StatusBar](#statusbar), [Led](#led), [Spinner](#spinner), [ProgressBar](#progressbar), [Meter](#meter), [Sparkline](#sparkline), [BarChart](#barchart), [Plot](#plot), [Waterfall](#waterfall), [BigText](#bigtext), [SegmentDisplay](#segmentdisplay), [ImageView](#imageview); controls: [Button](#button), [Toggle](#toggle), [RadioGroup](#radiogroup), [Slider](#slider), [TextInput](#textinput), [ListBox](#listbox), [Table](#table), [Tabs](#tabs), [Menu](#menu), [Dialog](#dialog)
+- [widgets.h](#widgetsh): [Widget](#widget), [Tone](#tone), [App](#app), displays: [Label](#label), [Panel](#panel), [Separator](#separator), [Splitter](#splitter), [StatusBar](#statusbar), [Led](#led), [Spinner](#spinner), [ProgressBar](#progressbar), [Meter](#meter), [Sparkline](#sparkline), [BarChart](#barchart), [Plot](#plot), [Waterfall](#waterfall), [BigText](#bigtext), [SegmentDisplay](#segmentdisplay), [ImageView](#imageview); controls: [Button](#button), [Toggle](#toggle), [RadioGroup](#radiogroup), [Slider](#slider), [TextInput](#textinput), [ListBox](#listbox), [Table](#table), [Tabs](#tabs), [Menu](#menu), [Dialog](#dialog)
 - [layout.h](#layouth): [Layout](#layout), [node functions](#node-functions)
 - [actions.h](#actionsh): [KeyChord](#keychord), [Action](#action), [ActionRef](#actionref), [Actions](#actions), [fillMenu](#fillmenu), [Toolbar](#toolbar)
 - [dialogs.h](#dialogsh): [InputDialog](#inputdialog)
@@ -990,6 +990,23 @@ app.setLayout(gfx::ui::framed(box, gfx::ui::column().add(form)));
 | `bool vertical` | direction |
 | Widget overrides | `preferredSize` (1 thick), `draw` |
 
+### Splitter
+
+A bar the mouse drags to share space between two panes; place it with
+`split(splitter, first, second)` (layout.h). It draws a line with a grip
+(`═` or `║`) in its middle, lit while dragged.
+
+| Member | Meaning |
+|--------|---------|
+| `explicit Splitter(bool vertical = false)` | `vertical`: panes side by side, the bar a column dragged left / right; else one above the other, the bar a row dragged up / down |
+| `bool onBorder` | default false. True: the bar takes no cell of its own but lies on the first pane's last row (column), the bottom (right) border of a framed panel; only its grip is drawn until dragged |
+| `double fraction` | the first pane's share of the room (the area less the bar), 0 … 1; default 0.5; NaN or out of range = 0.5 |
+| `int minFirst, minSecond` | cells each pane keeps (default 3) |
+| `std::function<void(double)> onChange` | runs when a drag ends with a new fraction (save it) |
+| `bool dragging() const` | while the left button holds it |
+| `int firstLength(int room) const` | the first pane's length for `room` cells |
+| Widget overrides | `preferredSize` (1 thick, 0 on a border), `draw`, `handle` (left press, drag, release; other buttons and the wheel are not used) |
+
 ### StatusBar
 
 One row of segments, left-aligned then right-aligned; shows App notices at
@@ -1503,6 +1520,7 @@ app.setLayout(column()
 | `Layout grid(int columns)` | children row by row in equal cells |
 | `Layout framed(Panel& panel, const Layout& inner)` | the panel gets the rectangle, `inner` its inside |
 | `Layout responsive()` | `.when(...)` / `.otherwise(...)` by width |
+| `Layout split(Splitter& s, const Layout& first, const Layout& second)` | two panes and a bar the mouse drags between them (`s.vertical`: side by side); one pane collapsed: the other gets all, no bar |
 | `Layout spacer()` | empty space |
 
 ---

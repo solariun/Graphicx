@@ -17,6 +17,7 @@
 //  --------------
 //  `make test` builds and runs it; everything runs offscreen.
 // ============================================================================
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -226,6 +227,66 @@ void testDialogsNoticesTimers() {
     check(seen == 1, "the event filter sees keys first and can swallow them");
 }
 
+
+// Splitter / split(): a bar the mouse drags, in both directions, on its own
+// cell or on a frame's border.
+void testSplitter() {
+    {   // one above the other, the bar on a row of its own
+        App app;
+        Box top(0, 0), bottom(0, 0);
+        Splitter bar;
+        int changes = 0;
+        double last = -1;
+        bar.onChange = [&](double f) {
+            ++changes;
+            last = f;
+        };
+        app.setLayout(split(bar, top, bottom));
+        TestScreen screen(app, 30, 21);
+        check(top.bounds.height == 10 && bar.bounds.y == 10 && bar.bounds.height == 1 && bottom.bounds.y == 11 && bottom.bounds.height == 10,
+              "split, rows: half each, the bar between", r2s(top.bounds) + r2s(bar.bounds) + r2s(bottom.bounds));
+        check(screen.row(10).find("\xE2\x95\x90") != std::string::npos, "the bar draws its grip", screen.row(10));
+        screen.drag(5, 10, 5, 4);
+        check(top.bounds.height == 4 && bar.bounds.y == 4 && bottom.bounds.y == 5 && bottom.bounds.height == 16,
+              "dragged up: the top pane shrinks to the pointer", r2s(top.bounds) + r2s(bottom.bounds));
+        check(changes == 1 && std::fabs(last - 4.0 / 20) < 1e-9 && !bar.dragging(), "onChange once, when the drag ends, with the fraction");
+        screen.drag(5, 4, 5, 0);
+        check(top.bounds.height == 3, "the top pane keeps minFirst", r2s(top.bounds));
+        screen.drag(5, 3, 5, 20);
+        check(bottom.bounds.height == 3 && top.bounds.height == 17, "the bottom pane keeps minSecond", r2s(bottom.bounds));
+        screen.resize(30, 41);
+        check(top.bounds.height == 34, "a resize keeps the share", r2s(top.bounds));
+        const double before = bar.fraction;
+        screen.click(5, bar.bounds.y, terminal::MouseButton::Right);
+        screen.wheel(5, bar.bounds.y, true);
+        check(bar.fraction == before && !bar.dragging(), "right button and wheel: nothing");
+        bottom.visible = false;
+        screen.frame();
+        check(top.bounds.height == 41 && bar.bounds.width == 0, "a pane hidden: the other takes all, no bar", r2s(top.bounds) + r2s(bar.bounds));
+        bar.fraction = 0.0 / 0.0;
+        check(bar.firstLength(20) == 10, "a NaN fraction: half");
+    }
+    {   // side by side, the bar on the first panel's right border
+        App app;
+        Panel left("Left"), right("Right");
+        Box a(0, 0), b(0, 0);
+        Splitter bar(true);
+        bar.onBorder = true;
+        bar.fraction = 0.25;
+        app.setLayout(split(bar, framed(left, Layout(a)), framed(right, Layout(b))));
+        TestScreen screen(app, 40, 10);
+        check(left.bounds.width == 10 && right.bounds.x == 10 && right.bounds.width == 30 && bar.bounds.x == 9 && bar.bounds.width == 1,
+              "split, side by side on a border: no cell of its own, the bar on the left panel's right border",
+              r2s(left.bounds) + r2s(bar.bounds) + r2s(right.bounds));
+        check(screen.row(5).find("\xE2\x95\x91") != std::string::npos && screen.row(0).find("Left") != std::string::npos, "its grip on the border", screen.row(5));
+        screen.drag(9, 5, 19, 5);
+        check(left.bounds.width == 20 && bar.bounds.x == 19 && right.bounds.x == 20, "dragged right: the border follows the pointer",
+              r2s(left.bounds) + r2s(right.bounds));
+        check(std::fabs(bar.fraction - 0.5) < 1e-9, "the fraction is the left panel's share", std::to_string(bar.fraction));
+        check(screen.row(5).find("\xE2\x95\x91") != std::string::npos, "the grip moved with it", screen.row(5));
+    }
+}
+
 }  // namespace
 
 void testRenderLines() {
@@ -372,6 +433,7 @@ void testDocFixes() {
 
 int main() {
     testDocFixes();
+    testSplitter();
     testRenderLines();
     testLayout();
     testAppLayoutAndToolbar();

@@ -353,6 +353,7 @@ top. Programs with their own loop call `app.dispatch(event)` and
 | Widget | What it is |
 |--------|------------|
 | `Label`, `Panel`, `Separator`, `StatusBar` | text, titled frames, lines, a status row with left / right segments |
+| `Splitter` (`split()` in layouts) | a bar the mouse drags to resize two panes, side by side or one above the other, on a cell of its own or on a frame's border |
 | `Led`, `Spinner`, `ProgressBar` | on/off light, activity spinner, smooth progress bar |
 | `Meter` | level meter with zones, peak hold and a scale (S-meters, VU) |
 | `Sparkline`, `BarChart` | small history graph, vertical bars with labels |

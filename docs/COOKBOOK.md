@@ -165,6 +165,22 @@ app.setLayout(responsive()
 Examples: [ui-layout.cpp](../examples/ui-layout.cpp),
 [ui-file-browser.cpp](../examples/ui-file-browser.cpp)
 
+### 4b. Let the user resize two panes with the mouse
+
+`split(splitter, first, second)` puts a `Splitter` bar between two panes;
+dragging it moves the space from one to the other. `Splitter(true)` puts
+them side by side. With `onBorder`, two framed panels share the line
+between them and the bar is that line. Save `fraction` in `onChange`.
+
+```cpp
+Panel log("Log"), detail("Detail");
+Splitter bar;                    // one above the other
+bar.onBorder = true;             // drag the log's bottom border
+bar.fraction = settings.number("split", 0.6);
+bar.onChange = [&](double f) { settings.set("split", f); };
+app.setLayout(split(bar, framed(log, Layout(logView)), framed(detail, Layout(detailView))));
+```
+
 ### 5. Switch pages with tabs
 
 `stack()` puts its children in the same place and shows one, chosen by the

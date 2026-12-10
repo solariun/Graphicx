@@ -389,6 +389,70 @@ bool Panel::handle(const Event& e) {
     return false;
 }
 
+Splitter::Splitter(bool v)
+    : vertical(v), onBorder(false), fraction(0.5), minFirst(3), minSecond(3), area_(rect(0, 0, 0, 0)), dragging_(false), before_(0.5) {}
+
+int Splitter::firstLength(int room) const {
+    if (room <= 0) return 0;
+    const double f = fraction >= 0 && fraction <= 1 ? fraction : 0.5;  // (also NaN)
+    int a = static_cast<int>(std::floor(f * room + 0.5));
+    const int lo = std::max(0, minFirst), hi = room - std::max(0, minSecond);
+    if (lo <= hi) a = std::max(lo, std::min(hi, a));   // (too small for both minimums: the share as it is)
+    return std::max(0, std::min(room, a));
+}
+
+Extent Splitter::preferredSize(int, int) const {
+    if (onBorder) return extent(0, 0);
+    return vertical ? extent(1, 0) : extent(0, 1);
+}
+
+void Splitter::draw(Painter& p, const Theme& t, bool) {
+    const Rgb c = dragging_ ? t.accent : t.border;
+    const int len = vertical ? p.height() : p.width();
+    if (!onBorder || dragging_) {
+        if (vertical) p.vline(0, 0, len, c, dragging_ ? Border::Double : Border::Single);
+        else p.hline(0, 0, len, c, dragging_ ? Border::Double : Border::Single);
+    }
+    // the grip: three cells in the middle
+    const std::uint32_t g = vertical ? 0x2551 : 0x2550;   // ║ ═
+    const int n = std::min(3, len), at = (len - n) / 2;
+    for (int i = 0; i < n; ++i) {
+        if (vertical) p.put(0, at + i, g, dragging_ ? t.accent : t.dim);
+        else p.put(at + i, 0, g, dragging_ ? t.accent : t.dim);
+    }
+}
+
+bool Splitter::handle(const Event& e) {
+    if (e.type != EventType::Mouse || e.button == MouseButton::WheelUp || e.button == MouseButton::WheelDown) return false;
+    if (e.action == MouseAction::Press) {
+        if (e.button != MouseButton::Left) return false;
+        dragging_ = true;
+        before_ = fraction;
+        return true;
+    }
+    if (!dragging_) return false;
+    if (e.action == MouseAction::Drag || e.action == MouseAction::Release) {
+        // where the bar should be: the pointer (e is relative to the bar's bounds)
+        const int at = vertical ? bounds.x + e.x : bounds.y + e.y;
+        const int start = vertical ? area_.x : area_.y, total = vertical ? area_.width : area_.height;
+        const int room = total - (onBorder ? 0 : 1);
+        if (room > 0) {
+            const int lo = std::max(0, minFirst), hi = room - std::max(0, minSecond);
+            int a = at - start + (onBorder ? 1 : 0);   // (on a border the bar is the first pane's last cell)
+            if (lo <= hi) a = std::max(lo, std::min(hi, a));
+            a = std::max(0, std::min(room, a));
+            fraction = static_cast<double>(a) / room;
+            if (app()) app()->relayout();
+        }
+        if (e.action == MouseAction::Release) {
+            dragging_ = false;
+            if (onChange && fraction != before_) onChange(fraction);
+        }
+        return true;
+    }
+    return false;
+}
+
 void Separator::draw(Painter& p, const Theme& t, bool) {
     if (vertical) p.vline(0, 0, p.height(), t.border);
     else p.hline(0, 0, p.width(), t.border);

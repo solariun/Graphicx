@@ -23,7 +23,8 @@
 //    with buttons)
 //
 //  Displays
-//    Label, Panel (titled frame), Separator, StatusBar, Led, Spinner,
+//    Label, Panel (titled frame), Separator, Splitter (a bar the mouse
+//    drags to share space between two panes: layout.h's split()), StatusBar, Led, Spinner,
 //    ProgressBar, Meter (segmented level meter with peak hold, zones and a
 //    scale: S-meters, VU meters), Sparkline, BarChart, Plot (line/area
 //    chart with axes, grid, several series, vertical markers and shaded
@@ -360,6 +361,42 @@ public:
     bool vertical;
     Extent preferredSize(int, int) const { return vertical ? extent(1, 0) : extent(0, 1); }
     void draw(Painter& p, const Theme& t, bool focused);
+};
+
+// A bar between two panes that the mouse drags to share the space between
+// them.  Placed by layout.h's split(), which gives it the area split.
+//   vertical: the panes side by side and the bar a column (dragged left /
+//             right); else one above the other and the bar a row (dragged
+//             up / down).
+//   onBorder: the bar takes no cell of its own but lies on the first pane's
+//             last row (column), its frame's bottom (right) border, so two
+//             framed panels share the line between them.
+// It draws a line (or, on a border, only a grip in its middle) that lights
+// up while dragged.  fraction is the first pane's share of the room (the
+// area less the bar); minFirst / minSecond are the cells each pane keeps.
+// onChange runs when a drag ends, with the new fraction (to save it).
+class Splitter : public Widget {
+public:
+    explicit Splitter(bool vertical = false);
+    bool vertical;
+    bool onBorder;
+    double fraction;
+    int minFirst, minSecond;
+    std::function<void(double fraction)> onChange;
+    bool dragging() const { return dragging_; }
+    // The first pane's length when `room` cells are shared.
+    int firstLength(int room) const;
+    // Set by the layout: the whole area split, in screen cells.
+    void setArea(const Rect& area) { area_ = area; }
+    const Rect& area() const { return area_; }
+    Extent preferredSize(int, int) const;
+    void draw(Painter& p, const Theme& t, bool focused);
+    bool handle(const Event& e);
+
+private:
+    Rect area_;
+    bool dragging_;
+    double before_;  // fraction when the drag started
 };
 
 // One row of segments: left-aligned, then right-aligned ones.

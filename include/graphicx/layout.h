@@ -30,6 +30,10 @@
 //    overlay()     every child gets the whole rectangle (layers)
 //    grid(n)       n columns, children row by row, equal cells
 //    framed(panel, inner)  the Panel gets the rectangle, inner the inside
+//    split(s, a, b)  two panes and a Splitter `s` between them that the
+//                  mouse drags (s.vertical: side by side, else a above b);
+//                  s.fraction is a's share.  A pane that collapses gives
+//                  the other the whole area (and hides the bar).
 //    responsive()  .when(minWidth, node) ... .otherwise(node): the first
 //                  whose minimum width fits (narrow / wide screens)
 //    spacer()      empty space (with a Size, or flex)
@@ -65,7 +69,7 @@ namespace ui {
 
 class Layout {
 public:
-    enum class Kind { Spacer, Widget, Column, Row, Stack, Overlay, Grid, Framed, Responsive };
+    enum class Kind { Spacer, Widget, Column, Row, Stack, Overlay, Grid, Framed, Responsive, Split };
 
     Layout();                    // an empty spacer
     Layout(Widget& widget);      // a widget (implicit, so add(widget) works)
@@ -110,6 +114,7 @@ private:
     friend Layout grid(int columns);
     friend Layout framed(Panel& panel, const Layout& inner);
     friend Layout responsive();
+    friend Layout split(Splitter& splitter, const Layout& first, const Layout& second);
     std::shared_ptr<Node> node_;
 };
 
@@ -120,6 +125,7 @@ Layout overlay();
 Layout grid(int columns);
 Layout framed(Panel& panel, const Layout& inner);
 Layout responsive();
+Layout split(Splitter& splitter, const Layout& first, const Layout& second);
 inline Layout spacer() { return Layout(); }
 
 }  // namespace ui
