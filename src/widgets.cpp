@@ -1053,12 +1053,17 @@ bool Waterfall::handle(const Event& e) {
 // ----------------------------------------------------------------- BigText --
 
 BigText::BigText(const std::string& t)
-    : text(t), font(Font::Font3x5), mode(PixelMode::Quadrants), align(Align::Left), useColor(false), color(rgb(255, 255, 255)) {}
+    : text(t), font(Font::Font3x5), scale(1), mode(PixelMode::Quadrants), align(Align::Left), useColor(false), color(rgb(255, 255, 255)) {}
+
+namespace {
+int bigTextScale(int s) { return std::max(1, std::min(BigText::kMaxScale, s)); }
+}  // namespace
 
 void BigText::measure(int& width, int& height) const {
     int across, down;
     pixelsPerCell(mode, across, down);
-    int pw = textWidth(text, font, 1) + 1, ph = textHeight(font, 1) + 1;
+    const int k = bigTextScale(scale);
+    int pw = textWidth(text, font, k) + k, ph = textHeight(font, k) + k;
     width = (pw + across - 1) / across;
     height = (ph + down - 1) / down;
 }
@@ -1076,14 +1081,15 @@ void BigText::draw(Painter& p, const Theme& t, bool) {
     // cut to the characters in view instead of becoming a huge picture.
     const int vx0 = std::max(0, x), vx1 = std::min(p.width(), Rect::addClamped(x, w));
     if (vx1 <= vx0 || h <= 0) return;
-    const int advance = font == Font::Font5x7 ? 6 : 4;
+    const int k = bigTextScale(scale);
+    const int advance = (font == Font::Font5x7 ? 6 : 4) * k;
     const long long skipPx = static_cast<long long>(vx0 - x) * across;  // pixels left of the view
     const size_t first = static_cast<size_t>(std::max(0LL, skipPx / advance - 1));
     const size_t count = static_cast<size_t>((static_cast<long long>(vx1 - vx0) * across) / advance + 3);
     const std::string visibleText = first < text.size() ? text.substr(first, count) : std::string();
     Image img((vx1 - vx0) * across, h * down, bg);
     Canvas c(img);
-    c.text(static_cast<int>(static_cast<long long>(first) * advance - skipPx), 0, visibleText, useColor ? color : t.accent, font, 1);
+    c.text(static_cast<int>(static_cast<long long>(first) * advance - skipPx), 0, visibleText, useColor ? color : t.accent, font, k);
     p.image(rect(vx0, 0, vx1 - vx0, h), img, mode, Filter::Nearest);
 }
 

@@ -1206,6 +1206,7 @@ freq.font = gfx::Font::Font5x7;  freq.mode = gfx::ui::PixelMode::HalfBlocks;
 | `explicit BigText(const std::string& text = "")` | Font3x5 in Quadrants (2 cells per character, 3 rows) |
 | `std::string text` | |
 | `Font font` | `Font3x5` (default) or `Font5x7` (6 x 4 cells per character in HalfBlocks) |
+| `int scale` | every font pixel `scale` x `scale` (default 1; 1 ... `kMaxScale` = 8, outside: the nearest): Font5x7 at 2 in HalfBlocks is 12 x 8 cells per character |
 | `PixelMode mode` | default `Quadrants` |
 | `Align align` | default Left |
 | `bool useColor`, `Rgb color` | a fixed colour (default theme accent) |

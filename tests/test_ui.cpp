@@ -720,6 +720,24 @@ void testWidgets() {
     int bw, bh;
     big.measure(bw, bh);
     CHECK(bw == 8 && bh == 3);  // 3x5 font in quadrants: 15+1 px wide, 5+1 high
+    // scale 2 (D16): every font pixel 2 x 2: 5x7 in half blocks, "AB" =
+    // (12-1)*2+2 = 24 px wide, 7*2+2 = 16 high: 24 x 8 cells; drawn in them.
+    BigText big2("AB");
+    big2.font = gfx::Font::Font5x7;
+    big2.mode = PixelMode::HalfBlocks;
+    big2.scale = 2;
+    big2.measure(bw, bh);
+    CHECK(bw == 24 && bh == 8);
+    Surface b2s(24, 8, kBlack);
+    Painter b2p(b2s);
+    big2.draw(b2p, app.theme(), false);
+    int inked = 0;
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 24; ++x) inked += b2s.at(x, y).fg == app.theme().accent || b2s.at(x, y).bg == app.theme().accent;
+    CHECK(inked > 40 && b2s.at(23, 7).bg == kBlack);  // the letters, twice as big; the margin left as it was
+    big2.scale = 0;
+    big2.measure(bw, bh);
+    CHECK(bw == 12 && bh == 4);  // out of range: the nearest (1)
 
     // SegmentDisplay: "8.1" = margin, 8 (3 + gap), point (1 + gap), 1 (3 + gap).
     SegmentDisplay lcd("8.1");

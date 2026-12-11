@@ -653,12 +653,15 @@ private:
 };
 
 // Large text from the built-in bitmap fonts.  Font3x5 + Quadrants is 2
-// cells per character and 3 rows; Font5x7 + HalfBlocks 6 x 4.
+// cells per character and 3 rows; Font5x7 + HalfBlocks 6 x 4; scale n
+// makes every font pixel n x n (1 ... kMaxScale; outside, the nearest).
 class BigText : public Widget {
 public:
+    static const int kMaxScale = 8;
     explicit BigText(const std::string& text = std::string());
     std::string text;
     Font font;
+    int scale;
     PixelMode mode;
     Align align;
     bool useColor;
