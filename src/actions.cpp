@@ -241,6 +241,12 @@ Toolbar& Toolbar::action(const std::string& id, const std::string& label) {
     return *this;
 }
 
+Toolbar& Toolbar::alert(const std::string& id, const std::string& label) {
+    action(id, label);
+    items_.back()->alert = true;
+    return *this;
+}
+
 Toolbar& Toolbar::button(const std::string& label, std::function<void()> run) {
     std::unique_ptr<Item> it(new Item());
     it->label = label;
@@ -334,8 +340,12 @@ void Toolbar::draw(Painter& p, const Theme& t, bool focused) {
         const bool down = static_cast<int>(i) == pressed_;
         Rgb bg = on || down ? t.accent : (sel ? lerp(t.panel, t.focus, 0.3) : idle);
         Rgb fg = !ok || !enabled ? t.dim : (on || down ? t.accentText : t.text);
+        if (it.alert) {  // always the alarm colour; inverted while on
+            bg = on || down ? t.text : t.bad;
+            fg = on || down ? t.bad : t.background;
+        }
         p.fill(it.at, bg);
-        p.text(it.at, text(it), fg, Align::Left, sel || on ? Bold : Plain);
+        p.text(it.at, text(it), fg, Align::Left, sel || on || it.alert ? Bold : Plain);
         if (sel)
             for (int x = it.at.x; x < it.at.right(); ++x)
                 if (Cell* c = p.cell(x, it.at.y)) c->attrs |= Underline;

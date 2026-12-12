@@ -129,6 +129,10 @@ public:
     Toolbar();
     // A button for an action (label: the action's, unless given).
     Toolbar& action(const std::string& id, const std::string& label = std::string());
+    // An action button that must always stand out (an emergency): bold, on
+    // the theme's `bad` colour whatever its state; while the action is
+    // checked (or the button is held), inverted: `bad` text on `text`.
+    Toolbar& alert(const std::string& id, const std::string& label = std::string());
     // A plain button.
     Toolbar& button(const std::string& label, std::function<void()> run);
     // A drop-down menu of actions ("-" = separator).
@@ -160,6 +164,7 @@ private:
         std::vector<std::string> menuIds;
         std::function<void(Menu&)> fill;
         bool isMenu;
+        bool alert;  // drawn in the theme's `bad` colour (alert())
         std::unique_ptr<Menu> popup;
         mutable Rect at;  // local, set when drawn / measured
     };

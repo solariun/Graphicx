@@ -1643,6 +1643,7 @@ app.setLayout(gfx::ui::column().add(bar, gfx::ui::fit()).add(body));
 |--------|---------|
 | `Toolbar()` | gap 1, wrap on |
 | `Toolbar& action(const std::string& id, const std::string& label = "")` | a button for an action (its label unless given) |
+| `Toolbar& alert(const std::string& id, const std::string& label = "")` | an action button that always stands out: bold on the theme's `bad` colour; inverted (`bad` on `text`) while the action is checked or the button held |
 | `Toolbar& button(const std::string& label, std::function<void()> run)` | a plain button |
 | `Toolbar& menu(const std::string& label, const std::vector<std::string>& ids)` | a drop-down menu of actions (`" ▾"` added) |
 | `Toolbar& menu(const std::string& label, std::function<void(Menu&)> fill)` | a drop-down menu filled by a function each time it opens |

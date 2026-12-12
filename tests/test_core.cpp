@@ -162,6 +162,32 @@ void testAppLayoutAndToolbar() {
     check(screen.at(0, 0).bg == screen.at(59, 0).bg && screen.at(sx, 0).bg == screen.at(59, 0).bg, "toolbar bar: side to side, items included");
 }
 
+// Toolbar::alert: the theme's `bad` colour whatever the state, bold;
+// inverted while its action is checked; it still runs its action.
+void testToolbarAlert() {
+    App app;
+    Toolbar bar;
+    Label body("body");
+    bool on = false;
+    app.actions().add("sos", "SOS", [&]() { on = !on; }).checked([&]() { return on; });
+    app.actions().add("save", "Save", []() {});
+    bar.alert("sos").action("save");
+    app.setLayout(column().add(bar, fit()).add(body, flex()));
+    TestScreen screen(app, 40, 6);
+    const Theme t = theme("amber");
+    int ax = 0, ay = 0, sx = 0, sy = 0;
+    check(screen.find("SOS", ax, ay) && screen.find("Save", sx, sy), "alert: shown with the others", screen.row(0));
+    check(screen.at(ax, ay).bg == t.bad && screen.at(ax, ay).fg == t.background && (screen.at(ax, ay).attrs & Bold),
+          "alert: bold, on the theme's bad colour");
+    check(!(screen.at(sx, sy).bg == t.bad), "alert: a plain action is not red");
+    screen.clickText("SOS");
+    screen.frame();
+    check(on && screen.at(ax, ay).bg == t.text && screen.at(ax, ay).fg == t.bad, "alert: runs, then inverted while checked");
+    screen.clickText("SOS");
+    screen.frame();
+    check(!on && screen.at(ax, ay).bg == t.bad, "alert: back to red when unchecked");
+}
+
 void testDialogsNoticesTimers() {
     App app;
     StatusBar status;
@@ -437,6 +463,7 @@ int main() {
     testRenderLines();
     testLayout();
     testAppLayoutAndToolbar();
+    testToolbarAlert();
     testDialogsNoticesTimers();
     std::printf("\n%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
