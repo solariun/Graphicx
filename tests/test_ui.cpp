@@ -25,6 +25,7 @@
 #include "graphicx/color.h"
 #include "graphicx/terminal.h"
 #include "graphicx/ui.h"
+#include "graphicx/views.h"
 #include "graphicx/widgets.h"
 
 namespace {
@@ -846,6 +847,177 @@ void testTabs() {
     }
 }
 
+// The text of a surface row (ASCII; other code points as '?').
+std::string rowText(const gfx::ui::Surface& s, int y) {
+    std::string out;
+    for (int x = 0; x < s.width(); ++x) out += static_cast<char>(s.at(x, y).ch < 128 ? s.at(x, y).ch : '?');
+    return out;
+}
+
+// Waterfall row marks: a line and labels that belong to a row, scroll with
+// it and drop off the bottom; labels drawn literally; the scale row.
+void testWaterfallMarks() {
+    using namespace gfx::ui;
+    const gfx::Theme th = gfx::theme("amber");
+    const Rgb kGreen = gfx::rgb(0, 200, 0);
+    const int kW = 20, kH = 5;  // 10 pixel rows
+    Waterfall wf;
+    wf.bounds = rect(0, 0, kW, kH);
+    wf.low = 0;
+    wf.high = 1;
+    wf.useThemeMap = false;
+    wf.map = gfx::Colormap::Grey;
+    const std::vector<float> dark(40, 0.0f);
+    CHECK(!wf.markRow(kRed));  // no row yet: nothing to mark
+    for (int i = 0; i < 3; ++i) wf.addRow(dark);
+    CHECK(wf.markRow(kRed));
+    Surface s(kW, kH, kBlack);
+    {
+        Painter p(s);
+        wf.draw(p, th, false);
+    }
+    CHECK(s.at(3, 0).fg == kRed && s.at(3, 0).bg == kBlack);   // the newest row (top half of cell 0)
+    wf.addRow(dark);
+    {
+        Painter p(s);
+        wf.draw(p, th, false);
+    }
+    CHECK(s.at(3, 0).fg == kBlack && s.at(3, 0).bg == kRed);   // one row down: the bottom half
+    wf.addRow(dark);
+    wf.addRow(dark);
+    {
+        Painter p(s);
+        wf.draw(p, th, false);
+    }
+    CHECK(s.at(3, 1).bg == kRed && s.at(3, 0).fg == kBlack);   // three rows down: cell 1's bottom half
+    CHECK(wf.history().get(3, 3) == kBlack);                   // the row itself is not painted
+
+    // labels: on their row, literal text, the theme's background
+    CHECK(wf.labelRow(0.5, "K1ABC", kGreen));
+    CHECK(wf.labelRow(0.0, "[bad]\x1b[31mX", kGreen, 2));     // two rows back: pixel row 2, cell 1
+    {
+        Painter p(s);
+        wf.draw(p, th, false);
+    }
+    CHECK(rowText(s, 0).substr(10, 5) == "K1ABC" && s.at(10, 0).fg == kGreen && s.at(10, 0).bg == th.background);
+    CHECK(rowText(s, 1).substr(0, 5) == "[bad]");              // a tag-like label is not parsed
+    CHECK(s.at(5, 1).ch != 0x1b && s.at(5, 1).ch >= 0x20);    // nor an escape byte let into a cell
+    wf.addRow(dark);
+    wf.addRow(dark);
+    {
+        Painter p(s);
+        wf.draw(p, th, false);
+    }
+    CHECK(rowText(s, 1).substr(10, 5) == "K1ABC" && rowText(s, 0).find("K1ABC") == std::string::npos);  // moved with its row
+    CHECK(!wf.labelRow(0.5, "OLD", kGreen, 2 * kH));           // a row no longer in the picture
+    CHECK(!wf.labelRow(std::nan(""), "NAN", kGreen));
+    CHECK(!wf.labelRow(1.5, "OFF", kGreen));
+    CHECK(wf.markCount() == 3);
+    for (int i = 0; i < 2 * kH; ++i) wf.addRow(dark);
+    {
+        Painter p(s);
+        wf.draw(p, th, false);
+    }
+    CHECK(wf.markCount() == 0);                                 // all dropped off the bottom
+    bool any = false;
+    for (int y = 0; y < kH; ++y) any = any || rowText(s, y).find("K1ABC") != std::string::npos || s.at(3, y).bg == kRed;
+    CHECK(!any);
+    // at most maxMarks kept, the oldest dropped
+    wf.maxMarks = 3;
+    for (int i = 0; i < 5; ++i) wf.labelRow(0.1 * i, "L", kGreen);
+    CHECK(wf.markCount() == 3);
+    wf.clear();
+    CHECK(wf.markCount() == 0);
+
+    // the scale: the top row, the picture under it
+    Waterfall sc;
+    sc.bounds = rect(0, 0, 30, 4);
+    sc.low = 0;
+    sc.high = 1;
+    sc.showScale = true;
+    sc.scaleMin = 0;
+    sc.scaleMax = 3000;
+    sc.scaleTicks = 3;
+    sc.formatScale = [](double v) {
+        char b[16];
+        std::snprintf(b, sizeof b, "%.0f", v);
+        return std::string(b);
+    };
+    sc.addRow(std::vector<float>(30, 1.0f));
+    sc.markRow(kRed);
+    Surface ss(30, 4, kBlack);
+    {
+        Painter p(ss);
+        sc.draw(p, th, false);
+    }
+    const std::string top = rowText(ss, 0);
+    CHECK(top.compare(0, 1, "0") == 0 && top.compare(26, 4, "3000") == 0 && top.find("1000") != std::string::npos &&
+          top.find("2000") != std::string::npos);
+    CHECK(ss.at(4, 1).fg == kRed);                               // the newest row under the scale
+    CHECK(sc.history().height() == 6);                           // 3 cell rows of picture
+}
+
+// TextView: a colour per line that is never markup.
+void testTextViewColors() {
+    using namespace gfx::ui;
+    const gfx::Theme th = gfx::theme("amber");
+    const Rgb kGreen = gfx::rgb(0, 200, 0), kBlue = gfx::rgb(0, 0, 255);
+    TextView tv("", Border::None);
+    tv.bounds = rect(0, 0, 30, 4);
+    tv.appendLine("[bad]CQ K1ABC", kGreen);       // markup is on: this line is still literal
+    tv.appendLine("[good]plain[/] markup");
+    tv.appendLine("[[x] \x1b[31m", kBlue);
+    Surface s(30, 4, kBlack);
+    {
+        Painter p(s);
+        tv.draw(p, th, false);
+    }
+    CHECK(rowText(s, 0).compare(0, 13, "[bad]CQ K1ABC") == 0 && s.at(0, 0).fg == kGreen && s.at(12, 0).fg == kGreen);
+    CHECK(rowText(s, 1).compare(0, 12, "plain markup") == 0 && s.at(0, 1).fg == th.good && s.at(7, 1).fg == th.text);
+    CHECK(rowText(s, 2).compare(0, 4, "[[x]") == 0 && s.at(0, 2).fg == kBlue);  // "[[" kept as two brackets
+    CHECK(s.at(5, 2).ch != 0x1b);
+    CHECK(tv.text().find("[bad]CQ K1ABC\n") == 0);
+    // oldest lines dropped: the colours stay with their lines
+    tv.setMaxLines(2);
+    {
+        Painter p(s);
+        tv.draw(p, th, false);
+    }
+    CHECK(rowText(s, 0).compare(0, 5, "plain") == 0 && s.at(0, 0).fg == th.good);
+    CHECK(rowText(s, 1).compare(0, 4, "[[x]") == 0 && s.at(0, 1).fg == kBlue);
+    // bytes trimmed in the middle of a coloured line: the rest keeps its colour
+    TextView tb("", Border::None);
+    tb.bounds = rect(0, 0, 30, 2);
+    tb.setMaxBytes(8);
+    tb.append("ABCDEFGHIJKL", kGreen);
+    Surface sb(30, 2, kBlack);
+    {
+        Painter p(sb);
+        tb.draw(p, th, false);
+    }
+    CHECK(tb.text() == "EFGHIJKL" && rowText(sb, 0).compare(0, 8, "EFGHIJKL") == 0 && sb.at(0, 0).fg == kGreen && sb.at(7, 0).fg == kGreen);
+    // markup off: coloured lines the same, plain lines in the base colour
+    TextView tp("", Border::None);
+    tp.setMarkup(false);
+    tp.bounds = rect(0, 0, 30, 2);
+    tp.appendLine("[good]a", kRed);
+    tp.appendLine("[good]b");
+    Surface sp(30, 2, kBlack);
+    {
+        Painter p(sp);
+        tp.draw(p, th, false);
+    }
+    CHECK(rowText(sp, 0).compare(0, 7, "[good]a") == 0 && sp.at(0, 0).fg == kRed);
+    CHECK(rowText(sp, 1).compare(0, 7, "[good]b") == 0 && sp.at(0, 1).fg == th.text);
+    tp.clear();
+    tp.appendLine("x");
+    {
+        Painter p(sp);
+        tp.draw(p, th, false);
+    }
+    CHECK(sp.at(0, 0).fg == th.text);  // clear() forgets the colours
+}
+
 int main() {
     testPng();
     testColor();
@@ -862,6 +1034,8 @@ int main() {
     testInputParser();
     testWidgets();
     testTabs();
+    testWaterfallMarks();
+    testTextViewColors();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

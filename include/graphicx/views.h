@@ -134,6 +134,7 @@ protected:
 //     gfx::ui::TextView log("Log");
 //     log.append("[good]connected[/]\n");
 //     log.append("plain text, [[brackets]] doubled\n");
+//     log.appendLine(fromTheAir, theme.good);   // a colour, never parsed
 class TextView : public FramedView<TextView> {
 public:
     explicit TextView(const std::string& title = std::string(), Border border = Border::Rounded);
@@ -160,6 +161,11 @@ public:
     TextView& append(const std::string& text);
     // Adds text and a '\n'.
     TextView& appendLine(const std::string& line) { return append(line + "\n"); }
+    // The same in a colour of its own.  This text is never markup, even
+    // when `markup` is on: it is shown exactly as given ("[bad]" stays
+    // "[bad]"), so text from outside can be coloured safely.
+    TextView& append(const std::string& text, Rgb color);
+    TextView& appendLine(const std::string& line, Rgb color) { return append(line + "\n", color); }
     // Replaces everything (and follows the end again).
     TextView& setText(const std::string& text);
     // Removes everything (and follows the end again).
@@ -191,9 +197,15 @@ public:
     bool handle(const Event& e);
 
 private:
+    struct ColorRun {           // text_[begin, end) in `color`, never markup
+        size_t begin, end;
+        Rgb color;
+    };
     void trim();
     void rewrap(int width);
+    std::vector<RichSpan> spans() const;  // text_ as styled spans
     std::string text_;
+    std::vector<ColorRun> colors_;  // in order, not overlapping
     std::vector<RichLine> rows_;  // wrapped rows (cache)
     int wrapWidth_;               // width rows_ was made for
     bool dirty_;                  // rows_ needs remaking

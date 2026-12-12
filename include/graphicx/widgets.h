@@ -618,6 +618,16 @@ private:
 
 // Scrolling spectrogram: addRow() pushes a new line at the top (newest
 // first); values are mapped through a colormap between low and high.
+//
+// Row marks: a horizontal line across a row (markRow) and short labels on
+// a row (labelRow) belong to that row: they scroll down with it and drop
+// off the bottom with it.  `rowsAgo` places them on an older row (0 = the
+// newest), for things known a little after their moment.  Label text is
+// drawn as it is (never parsed; control characters cannot reach a cell).
+//
+// Scale: with showScale the top cell row is a scale (scaleTicks divisions
+// from scaleMin to scaleMax, labels from formatScale) and the picture is
+// under it.
 class Waterfall : public Widget {
 public:
     Waterfall();
@@ -626,6 +636,21 @@ public:
     Colormap map;
     std::vector<Plot::Marker> markers;  // vertical lines (x as a fraction 0..1)
     std::function<void(double fraction, const Event& e)> onMouse;  // x as 0..1
+    bool showScale;        // the top cell row is a scale (default false)
+    double scaleMin, scaleMax;
+    int scaleTicks;        // divisions (default 4)
+    std::function<std::string(double)> formatScale;  // a tick's label (default "%g")
+    size_t maxMarks;       // row marks kept at most, oldest dropped (default 512)
+
+    // A line across a row in `color`.  False (nothing kept) when that row
+    // is not in the picture.
+    bool markRow(Rgb color, int rowsAgo = 0);
+    // `text` on a row, starting at x (a fraction 0..1 of the width), in
+    // `color` over the theme's background.  False when the row is not in
+    // the picture.
+    bool labelRow(double x, const std::string& text, Rgb color, int rowsAgo = 0);
+    void clearMarks();
+    size_t markCount() const { return marks_.size(); }
 
     // values: any number of bins, spread over the width (max per pixel when
     // reducing).  Rows are 2 per cell (half blocks).
@@ -642,9 +667,21 @@ public:
     bool handle(const Event& e);
 
 private:
+    struct Mark {
+        long long row;     // rowsAdded_ when its row was the newest, minus one
+        bool line;         // a line across the row, else a label
+        double x;
+        std::string text;
+        Rgb color;
+    };
     void ensureSize();
     void ensureTable();
     void paintRow(int y, const std::vector<float>& values);  // into history_
+    int pictureRows() const;                                 // cell rows under the scale
+    bool addMark(const Mark& m, int rowsAgo);
+    void dropOldMarks();
+    std::deque<Mark> marks_;
+    long long rowsAdded_;
     std::deque<std::vector<float> > rows_;
     Image history_;
     std::vector<Rgb> table_;

@@ -132,6 +132,24 @@ bool FrameBase::handleTitleClick(const Event& e) {
 
 // ---------------------------------------------------------------- TextView --
 
+namespace {
+
+// The first `cut` bytes of the text were dropped: the colour runs follow.
+template <class Run>
+void dropFront(std::vector<Run>& runs, size_t cut) {
+    size_t keep = 0;
+    for (size_t i = 0; i < runs.size(); ++i) {
+        if (runs[i].end <= cut) continue;
+        Run r = runs[i];
+        r.begin = r.begin > cut ? r.begin - cut : 0;
+        r.end -= cut;
+        runs[keep++] = r;
+    }
+    runs.resize(keep);
+}
+
+}  // namespace
+
 TextView::TextView(const std::string& t, Border b)
     : FramedView<TextView>(t, b),
       markup(true),
@@ -157,8 +175,19 @@ TextView& TextView::append(const std::string& s) {
     return *this;
 }
 
+TextView& TextView::append(const std::string& s, Rgb color) {
+    if (s.empty()) return *this;
+    ColorRun r = {text_.size(), text_.size() + s.size(), color};
+    text_ += s;
+    colors_.push_back(r);
+    trim();
+    dirty_ = true;
+    return *this;
+}
+
 TextView& TextView::setText(const std::string& s) {
     text_ = s;
+    colors_.clear();
     trim();
     dirty_ = true;
     follow();
@@ -167,6 +196,7 @@ TextView& TextView::setText(const std::string& s) {
 
 void TextView::clear() {
     text_.clear();
+    colors_.clear();
     rows_.clear();
     dirty_ = true;
     follow_ = true;
@@ -186,6 +216,7 @@ void TextView::trim() {
                 cut = nl + 1;
             }
             text_.erase(0, cut);
+            dropFront(colors_, cut);
         }
     }
     if (maxBytes > 0 && text_.size() > maxBytes) {
@@ -202,19 +233,44 @@ void TextView::trim() {
             if (run % 2 == 1 && cut < text_.size() && text_[cut] == '[') ++cut;
         }
         text_.erase(0, cut);
+        dropFront(colors_, cut);
     }
 }
 
-void TextView::rewrap(int width) {
-    std::vector<RichSpan> spans;
-    if (markup) {
-        spans = parseRich(text_);
-    } else if (!text_.empty()) {
+// The text as spans: coloured runs as they are (never parsed), the rest
+// parsed as markup when `markup` is on.  (A tag left open before a coloured
+// run does not continue after it.)
+std::vector<RichSpan> TextView::spans() const {
+    std::vector<RichSpan> out;
+    const bool rich = markup;
+    auto plain = [&out, rich](const std::string& piece) {
+        if (piece.empty()) return;
+        if (rich) {
+            std::vector<RichSpan> p = parseRich(piece);
+            out.insert(out.end(), p.begin(), p.end());
+            return;
+        }
         RichSpan s;
-        s.text = text_;
+        s.text = piece;
         s.style = richStyle();
-        spans.push_back(s);
+        out.push_back(s);
+    };
+    size_t at = 0;
+    for (size_t i = 0; i < colors_.size(); ++i) {
+        const ColorRun& r = colors_[i];
+        if (r.begin > at) plain(text_.substr(at, r.begin - at));
+        RichSpan s;
+        s.text = text_.substr(r.begin, r.end - r.begin);
+        s.style = richStyle(r.color);
+        out.push_back(s);
+        at = r.end;
     }
+    if (at < text_.size()) plain(text_.substr(at));
+    return out;
+}
+
+void TextView::rewrap(int width) {
+    std::vector<RichSpan> spans = this->spans();
     rows_ = text_.empty() ? std::vector<RichLine>() : (wrap ? wrapRich(spans, std::max(1, width)) : splitRichLines(spans));
     // Text ending with '\n': no empty row for the line still to come.
     if (!rows_.empty() && richColumns(rows_.back()) == 0 && text_[text_.size() - 1] == '\n') rows_.pop_back();
@@ -242,15 +298,7 @@ void TextView::scrollBy(int rows) {
 
 Extent TextView::preferredSize(int availableWidth, int availableHeight) const {
     Extent fs = frameSize();
-    std::vector<RichSpan> spans;
-    if (markup) {
-        spans = parseRich(text_);
-    } else {
-        RichSpan s;
-        s.text = text_;
-        s.style = richStyle();
-        spans.push_back(s);
-    }
+    std::vector<RichSpan> spans = this->spans();
     std::vector<RichLine> lines = splitRichLines(spans);
     int widest = 0;
     for (size_t i = 0; i < lines.size(); ++i) widest = std::max(widest, richColumns(lines[i]));

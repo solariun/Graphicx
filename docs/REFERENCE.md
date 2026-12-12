@@ -1177,6 +1177,24 @@ wf.keepRows = 500;                       // keep raw rows for exports
 wf.addRow(std::vector<float>(bins.begin(), bins.end()));
 ```
 
+**Row marks.** A line across a row (`markRow`) and short labels on a row
+(`labelRow`) belong to that row: they scroll down with it and drop off the
+bottom with it. `rowsAgo` puts them on an older row (0 = the newest), for
+things known a little after their moment (a decode written at the end of its
+slot). Label text is drawn exactly as given (never parsed; no control
+character can reach a cell), in its colour over the theme's background.
+
+```cpp
+wf.addRow(row);
+wf.markRow(theme.dim);                            // a line: a slot begins here
+wf.labelRow(1234.0 / 3000, "K1ABC", theme.good, 12);  // on the row 12 rows back
+```
+
+**Scale.** With `showScale` the top cell row is a scale, `scaleTicks`
+divisions from `scaleMin` to `scaleMax`, each label from `formatScale`
+(centred on its tick; the first at the left edge, the last ending at the
+right edge; one that would touch another is left out); the picture is under it.
+
 | Member | Meaning |
 |--------|---------|
 | `Waterfall()` | low -110, high -30, theme colormap |
@@ -1190,6 +1208,13 @@ wf.addRow(std::vector<float>(bins.begin(), bins.end()));
 | `const Image& history() const` | the drawn picture: one pixel per column, two per cell row, newest at the top |
 | `size_t keepRows` | raw rows kept for exports (default 0) |
 | `const std::deque<std::vector<float> >& rows() const` | the kept raw rows, newest first |
+| `bool markRow(Rgb color, int rowsAgo = 0)` | a line across that row (one pixel row: half a cell); false when the row is not in the picture (none added yet, or scrolled off) |
+| `bool labelRow(double x, const std::string& text, Rgb color, int rowsAgo = 0)` | `text` on that row's cell from x (0-1 of the width), cut at the right edge; false when the row is not in the picture, x is outside 0-1 (or NaN) or the text is empty |
+| `void clearMarks()`, `size_t markCount() const` | `clear()` also drops the marks |
+| `size_t maxMarks` | marks kept at most, the oldest dropped (default 512) |
+| `bool showScale` | the top cell row is a scale (default false) |
+| `double scaleMin, scaleMax`, `int scaleTicks` | the scale's range and divisions (default 0, 1, 4) |
+| `std::function<std::string(double)> formatScale` | a tick's label (default `"%g"`) |
 | Widget overrides | `draw`, `handle` |
 
 ### BigText
@@ -1732,6 +1757,7 @@ log.setMaxLines(1000);
 | `setMarkup(on = true)`, `setWrap(on = true)`, `setScrollBar(on = true)`, `setMaxBytes(n)`, `setMaxLines(n)`, `setColor(c)`, `setPlaceholder(s)` | chainable |
 | `TextView& append(const std::string& text)` | adds text at the end (no newline added) |
 | `TextView& appendLine(const std::string& line)` | adds text and `'\n'` |
+| `TextView& append(const std::string& text, Rgb color)`, `appendLine(line, color)` | the same in a colour of its own; **never markup**, even with `markup` on: `"[bad]"` stays `"[bad]"`, `"[["` stays two brackets, so text from outside (a received message) can be coloured safely. The colour stays with its text when old text is dropped (`maxLines`, `maxBytes`); `setText` / `clear` forget it. A tag left open before coloured text does not continue after it |
 | `TextView& setText(const std::string& text)` | replaces everything, follows the end |
 | `void clear()` | removes everything, follows the end |
 | `const std::string& text() const` | everything kept (markup included) |

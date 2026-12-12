@@ -942,11 +942,31 @@ bool Plot::handle(const Event& e) {
 
 // --------------------------------------------------------------- Waterfall --
 
+namespace {
+const size_t kDefaultMaxMarks = 512;
+const int kDefaultScaleTicks = 4;
+const size_t kMaxWaitingRows = 1024;  // rows kept before the widget has a size
+}  // namespace
+
 Waterfall::Waterfall()
-    : low(-110), high(-30), useThemeMap(true), map(Colormap::Classic), keepRows(0), tableMap_(Colormap::Classic), hasTable_(false) {}
+    : low(-110),
+      high(-30),
+      useThemeMap(true),
+      map(Colormap::Classic),
+      showScale(false),
+      scaleMin(0),
+      scaleMax(1),
+      scaleTicks(kDefaultScaleTicks),
+      maxMarks(kDefaultMaxMarks),
+      keepRows(0),
+      rowsAdded_(0),
+      tableMap_(Colormap::Classic),
+      hasTable_(false) {}
+
+int Waterfall::pictureRows() const { return std::max(0, bounds.height - (showScale ? 1 : 0)); }
 
 void Waterfall::ensureSize() {
-    int w = std::max(1, bounds.width), h = std::max(1, bounds.height * 2);
+    int w = std::max(1, bounds.width), h = std::max(1, pictureRows() * 2);
     if (history_.width() == w && history_.height() == h) return;
     Image next(w, h, rgb(0, 0, 0));
     if (!rows_.empty()) {
@@ -998,14 +1018,17 @@ void Waterfall::paintRow(int y, const std::vector<float>& values) {
 void Waterfall::clear() {
     history_ = Image();
     rows_.clear();
+    marks_.clear();
 }
 
 void Waterfall::addRow(const std::vector<float>& values) {
     if (values.empty()) return;
-    // Before the widget has a size, rows wait (up to 1024) and are drawn
-    // when it gets one; with keepRows they are kept for exports anyway.
+    ++rowsAdded_;
+    dropOldMarks();
+    // Before the widget has a size, rows wait (up to kMaxWaitingRows) and are
+    // drawn when it gets one; with keepRows they are kept for exports anyway.
     const bool sized = !bounds.empty();
-    const size_t keep = sized ? keepRows : std::max<size_t>(keepRows, 1024);
+    const size_t keep = sized ? keepRows : std::max<size_t>(keepRows, kMaxWaitingRows);
     if (keep > 0) {
         rows_.push_front(values);
         while (rows_.size() > keep) rows_.pop_back();
@@ -1014,7 +1037,7 @@ void Waterfall::addRow(const std::vector<float>& values) {
         history_ = Image();
         return;
     }
-    const bool resized = history_.width() != std::max(1, bounds.width) || history_.height() != std::max(1, bounds.height * 2);
+    const bool resized = history_.width() != std::max(1, bounds.width) || history_.height() != std::max(1, pictureRows() * 2);
     if (resized && keep > 0) {  // rebuilt from rows_, which already hold this row
         ensureSize();
         return;
@@ -1026,20 +1049,106 @@ void Waterfall::addRow(const std::vector<float>& values) {
     paintRow(0, values);
 }
 
+// A mark's row must be one that was added and is still in the picture (two
+// rows per cell; before the widget has a size, as many as wait for it).
+bool Waterfall::addMark(const Mark& m, int rowsAgo) {
+    const long long limit = bounds.empty() ? static_cast<long long>(kMaxWaitingRows) : pictureRows() * 2LL;
+    if (rowsAgo < 0 || rowsAgo >= rowsAdded_ || rowsAgo >= limit || maxMarks == 0) return false;
+    Mark k = m;
+    k.row = rowsAdded_ - 1 - rowsAgo;
+    marks_.push_back(k);
+    while (marks_.size() > maxMarks) marks_.pop_front();
+    return true;
+}
+
+bool Waterfall::markRow(Rgb color, int rowsAgo) {
+    Mark m = {0, true, 0, std::string(), color};
+    return addMark(m, rowsAgo);
+}
+
+bool Waterfall::labelRow(double x, const std::string& text, Rgb color, int rowsAgo) {
+    if (text.empty() || !(x >= 0 && x <= 1)) return false;  // (NaN too)
+    Mark m = {0, false, x, text, color};
+    return addMark(m, rowsAgo);
+}
+
+void Waterfall::clearMarks() { marks_.clear(); }
+
+// Marks whose row went off the bottom are gone (as their row).
+void Waterfall::dropOldMarks() {
+    if (bounds.empty()) return;
+    const long long rows = pictureRows() * 2LL;
+    for (size_t i = 0; i < marks_.size();) {
+        if (rowsAdded_ - 1 - marks_[i].row >= rows) marks_.erase(marks_.begin() + static_cast<long>(i));
+        else ++i;
+    }
+}
+
 void Waterfall::draw(Painter& p, const Theme& t, bool) {
     if (useThemeMap && (!hasTable_ || tableMap_ != t.colormap)) {
         map = t.colormap;  // next rows use the theme's map
     }
     ensureSize();
-    p.image(p.bounds(), history_, PixelMode::HalfBlocks, Filter::Nearest);
+    dropOldMarks();
+    const int top = showScale ? 1 : 0;
+    const Rect picture = rect(0, top, p.width(), std::max(0, p.height() - top));
+    // Lines: on a copy of the picture, so the rows themselves stay clean.
+    bool lines = false;
+    for (size_t m = 0; m < marks_.size() && !lines; ++m) lines = marks_[m].line;
+    if (lines) {
+        Image shown = history_;
+        for (size_t m = 0; m < marks_.size(); ++m) {
+            if (!marks_[m].line) continue;
+            const long long age = rowsAdded_ - 1 - marks_[m].row;
+            if (age < 0 || age >= shown.height()) continue;
+            Rgb* row = shown.row(static_cast<int>(age));
+            for (int x = 0; x < shown.width(); ++x) row[x] = marks_[m].color;
+        }
+        p.image(picture, shown, PixelMode::HalfBlocks, Filter::Nearest);
+    } else {
+        p.image(picture, history_, PixelMode::HalfBlocks, Filter::Nearest);
+    }
     for (size_t m = 0; m < markers.size(); ++m) {
         int x = toColumn(markers[m].x * p.width(), -1);  // NaN / huge: off the widget
         if (x < 0 || x >= p.width()) continue;
-        for (int y = 0; y < p.height(); ++y) {
+        for (int y = top; y < p.height(); ++y) {
             Cell* c = p.cell(x, y);
             if (!c) continue;
             c->fg = lerp(c->fg, markers[m].color, 0.6);
             c->bg = lerp(c->bg, markers[m].color, 0.6);
+        }
+    }
+    // Labels: on their row's cell, over the theme's background (readable
+    // on any colour of the map); cut at the right edge.
+    for (size_t m = 0; m < marks_.size(); ++m) {
+        if (marks_[m].line) continue;
+        const long long age = rowsAdded_ - 1 - marks_[m].row;
+        if (age < 0 || age >= picture.height * 2LL) continue;
+        const int y = top + static_cast<int>(age / 2);
+        const int x = std::min(p.width() - 1, toColumn(marks_[m].x * p.width(), 0));
+        if (x < 0) continue;
+        p.text(x, y, truncate(marks_[m].text, p.width() - x), marks_[m].color, t.background);
+    }
+    if (showScale && p.height() > 0) {
+        for (int x = 0; x < p.width(); ++x) p.put(x, 0, ' ', t.dim, t.background);
+        const int ticks = std::max(1, scaleTicks);
+        int free = 0;  // the first column not yet written
+        for (int i = 0; i <= ticks; ++i) {
+            const double v = scaleMin + (scaleMax - scaleMin) * i / ticks;
+            std::string label;
+            if (formatScale) label = formatScale(v);
+            else {
+                char b[32];
+                std::snprintf(b, sizeof b, "%g", v);
+                label = b;
+            }
+            const int w = columns(label);
+            int x = toColumn(static_cast<double>(i) * p.width() / ticks, 0);
+            if (i == ticks) x = p.width() - w;   // the last one ends at the edge
+            else if (i > 0) x -= w / 2;          // the others centred on their tick
+            if (x < free || x + w > p.width()) continue;
+            p.text(x, 0, label, t.dim, t.background);
+            free = x + w + 1;
         }
     }
 }
