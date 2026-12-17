@@ -265,8 +265,10 @@ bool App::dispatch(const Event& e) {
     }
     if (e.type != EventType::Key) return false;
 
+    // (a focused widget the layout has hidden, empty bounds, takes no keys:
+    // they go on to the bindings and actions, as with nothing focused)
     Widget* target = !popups_.empty() ? popups_.back() : focus_;
-    if (target && target->visible && target->enabled && target->handle(e)) return true;
+    if (target && target->visible && target->enabled && (!popups_.empty() || !target->bounds.empty()) && target->handle(e)) return true;
     if (popups_.empty()) {
         if (e.isKey(terminal::KeyTab) && !e.ctrl && !e.alt) {
             focusNext(false);
@@ -625,9 +627,17 @@ void BarChart::draw(Painter& p, const Theme& t, bool) {
     int x = 0;
     for (size_t i = 0; i < bars.size() && x < p.width(); ++i) {
         double f = (bars[i].value - lo) / (hi - lo);
-        p.columnBar(rect(x, 0, barWidth, h), f, t.accent, t.background);
+        if (!std::isfinite(f)) f = 0;
+        p.columnBar(rect(x, 0, barWidth, h), f, bars[i].useColor ? bars[i].color : t.accent, t.background);
         p.text(rect(x, h, barWidth + gap, 1), bars[i].label, t.dim, Align::Left);
         x += barWidth + gap;
+    }
+    // The reference: a dim tick in each gap and past the last bar, on the row
+    // that holds the value (it never covers a bar).
+    if (std::isfinite(reference) && h > 0 && reference >= lo && reference <= hi) {
+        const int row = h - 1 - static_cast<int>(std::floor((reference - lo) / (hi - lo) * (h - 1) + 0.5));
+        for (int c = 0, k = 0; c < std::min(x, p.width()); ++c, k = (k + 1) % (barWidth + gap))
+            if (k >= barWidth) p.put(c, row, 0x2508, t.dim);  // ┈
     }
 }
 

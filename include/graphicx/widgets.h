@@ -84,6 +84,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -495,14 +496,20 @@ public:
 
 class BarChart : public Widget {
 public:
-    BarChart() : min(0), max(0), barWidth(2), gap(1) {}
+    BarChart() : min(0), max(0), barWidth(2), gap(1), reference(std::numeric_limits<double>::quiet_NaN()) {}
     struct Bar {
+        Bar() : value(0), color(rgb(255, 255, 255)), useColor(false) {}
+        Bar(const std::string& text, double v) : label(text), value(v), color(rgb(255, 255, 255)), useColor(false) {}
+        Bar(const std::string& text, double v, Rgb c) : label(text), value(v), color(c), useColor(true) {}
         std::string label;
         double value;
+        Rgb color;      // this bar's colour (useColor), else the theme's accent
+        bool useColor;
     };
     std::vector<Bar> bars;
     double min, max;  // equal: automatic
     int barWidth, gap;
+    double reference;  // a dim mark across the bars at this value (NaN: none), e.g. a threshold
     void draw(Painter& p, const Theme& t, bool focused);
 };
 

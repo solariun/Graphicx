@@ -544,6 +544,11 @@ void Scatter::draw(Painter& p, const Theme& t, bool) {
                 r = std::max(r, std::max(std::fabs(points[i].x), std::fabs(points[i].y)));
         for (std::size_t i = 0; i < references.size(); ++i)
             r = std::max(r, std::max(std::fabs(references[i].x), std::fabs(references[i].y)));
+        for (std::size_t i = 0; i < circles.size(); ++i) {
+            const Circle& c = circles[i];
+            const double e = std::max(std::fabs(c.x), std::fabs(c.y)) + std::fabs(c.radius);
+            if (std::isfinite(e)) r = std::max(r, e);
+        }
         r = r > 0 ? r * 1.1 : 1;
     }
     const int dw = cols * 2, dh = rows * 4;
@@ -568,6 +573,25 @@ void Scatter::draw(Painter& p, const Theme& t, bool) {
         for (int x = 0; x < dw; ++x) dots.set(x, dh / 2, axisColor);
         for (int y = 0; y < dh; ++y) dots.set(dw / 2, y, axisColor);
     }
+    // Circles: one dot per step along the ring, about one dot apart.
+    std::vector<std::pair<int, int> > circleLabels;
+    for (std::size_t i = 0; i < circles.size(); ++i) {
+        const Circle& c = circles[i];
+        if (!std::isfinite(c.x) || !std::isfinite(c.y) || !(c.radius > 0) || !std::isfinite(c.radius)) continue;
+        const double rd = c.radius / r * (dw - 1) / 2;  // in dots
+        if (rd > 4.0 * (dw + dh)) continue;               // far larger than the plot: nothing to draw
+        const int steps = std::max(8, static_cast<int>(2 * kPi * rd));
+        const Rgb ring = c.useColor ? c.color : t.dim;
+        for (int k = 0; k < steps; ++k) {
+            const double a = 2 * kPi * k / steps;
+            const int x = Map::at(c.x + c.radius * std::cos(a), r, dw), y = Map::at(-(c.y + c.radius * std::sin(a)), r, dh);
+            if (x >= 0 && y >= 0) dots.set(x, y, ring);
+        }
+        // the label's cell: just outside the ring at 45 degrees
+        const double a = kPi / 4;
+        const int lx = Map::at(c.x + c.radius * std::cos(a), r, dw), ly = Map::at(-(c.y + c.radius * std::sin(a)), r, dh);
+        circleLabels.push_back(std::make_pair(lx < 0 ? -1 : lx / 2 + 1, ly < 0 ? -1 : ly / 4));
+    }
     const Rgb one = useColor ? color : t.accent;
     for (int y = 0; y < dh; ++y)
         for (int x = 0; x < dw; ++x) {
@@ -586,7 +610,163 @@ void Scatter::draw(Painter& p, const Theme& t, bool) {
         }
     }
     dots.paint(p, x0, y0);
+    for (std::size_t i = 0, k = 0; i < circles.size() && k < circleLabels.size(); ++i) {
+        const Circle& c = circles[i];
+        if (!std::isfinite(c.x) || !std::isfinite(c.y) || !(c.radius > 0) || !std::isfinite(c.radius)) continue;
+        const double rd = c.radius / r * (dw - 1) / 2;
+        if (rd > 4.0 * (dw + dh)) continue;
+        const std::pair<int, int> at = circleLabels[k++];
+        if (c.label.empty() || at.first < 0 || at.second < 0) continue;
+        p.text(x0 + at.first, y0 + at.second, c.label, c.useColor ? c.color : t.dim);
+    }
     if (!title.empty()) p.text(0, 0, title, t.text, Bold);
+}
+
+// -------------------------------------------------------------- PolarPlot --
+
+PolarPlot::PolarPlot() : mask(0), selected(-1) {
+    rings.push_back(30);
+    rings.push_back(60);
+}
+
+Extent PolarPlot::preferredSize(int availableWidth, int availableHeight) const {
+    // the circle plus a cell for N E S W on every side
+    const int rows = std::max(5, std::min(availableHeight, availableWidth / 2));
+    return extent(std::min(availableWidth, rows * 2), rows);
+}
+
+PolarPlot::Geometry PolarPlot::geometry(int width, int height) const {
+    Geometry g;
+    const int w = std::max(0, width - 2), h = std::max(0, height - 2);  // N E S W around
+    const int side = std::min(w * 2, h * 4);
+    g.cols = (side + 1) / 2;
+    g.rows = (side + 3) / 4;
+    g.x0 = (width - g.cols) / 2;
+    g.y0 = (height - g.rows) / 2;
+    g.cx = (g.cols * 2 - 1) / 2.0;
+    g.cy = (g.rows * 4 - 1) / 2.0;
+    g.radius = std::max(0.0, std::min(g.cx, g.cy));
+    return g;
+}
+
+bool PolarPlot::dotOf(const Geometry& g, double azimuth, double elevation, double& dx, double& dy) const {
+    if (!std::isfinite(azimuth) || !std::isfinite(elevation) || elevation < 0 || elevation > 90 || g.radius <= 0) return false;
+    const double rr = g.radius * (90 - elevation) / 90, a = azimuth * kPi / 180;
+    dx = g.cx + rr * std::sin(a);
+    dy = g.cy - rr * std::cos(a);
+    return true;
+}
+
+bool PolarPlot::cellOf(double azimuth, double elevation, int& x, int& y) const {
+    const Geometry g = geometry(bounds.width, bounds.height);
+    double dx, dy;
+    if (!dotOf(g, azimuth, elevation, dx, dy)) return false;
+    x = g.x0 + static_cast<int>(std::floor(dx / 2));
+    y = g.y0 + static_cast<int>(std::floor(dy / 4));
+    return true;
+}
+
+int PolarPlot::markerAt(int x, int y) const {
+    for (int i = static_cast<int>(markers.size()) - 1; i >= 0; --i) {
+        int cx, cy;
+        if (!cellOf(markers[static_cast<std::size_t>(i)].azimuth, markers[static_cast<std::size_t>(i)].elevation, cx, cy)) continue;
+        const int w = std::max(1, columns(markers[static_cast<std::size_t>(i)].label));
+        const int left = cx - (w - 1) / 2;
+        if (y == cy && x >= left && x < left + w) return i;
+    }
+    return -1;
+}
+
+void PolarPlot::draw(Painter& p, const Theme& t, bool) {
+    const Geometry g = geometry(p.width(), p.height());
+    if (g.cols < 3 || g.rows < 2) {
+        if (!title.empty()) p.text(0, 0, title, t.text, Bold);
+        return;
+    }
+    DotCanvas dots(g.cols, g.rows);
+    const int dw = g.cols * 2, dh = g.rows * 4;
+    struct Put {
+        static void dot(DotCanvas& d, double x, double y, int dw, int dh, Rgb c) {
+            const int ix = static_cast<int>(std::floor(x + 0.5)), iy = static_cast<int>(std::floor(y + 0.5));
+            if (ix >= 0 && iy >= 0 && ix < dw && iy < dh) d.set(ix, iy, c);
+        }
+    };
+    const Rgb gridColor = lerp(t.background, t.dim, 0.7);
+    // rings: elevation 0 (the horizon), the chosen ones, the mask (dotted)
+    std::vector<std::pair<double, int> > circles;  // elevation, style (0 solid, 1 dotted)
+    circles.push_back(std::make_pair(0.0, 0));
+    for (std::size_t i = 0; i < rings.size(); ++i)
+        if (rings[i] > 0 && rings[i] < 90) circles.push_back(std::make_pair(rings[i], 0));
+    if (mask > 0 && mask < 90) circles.push_back(std::make_pair(mask, 1));
+    for (std::size_t i = 0; i < circles.size(); ++i) {
+        const double rr = g.radius * (90 - circles[i].first) / 90;
+        const int steps = std::max(12, static_cast<int>(2 * kPi * rr));
+        const Rgb c = i == 0 ? t.border : (circles[i].second ? lerp(t.background, t.warn, 0.5) : gridColor);
+        for (int k = 0; k < steps; ++k) {
+            if (circles[i].second && (k & 1)) continue;
+            const double a = 2 * kPi * k / steps;
+            Put::dot(dots, g.cx + rr * std::sin(a), g.cy - rr * std::cos(a), dw, dh, c);
+        }
+    }
+    // the north-south and east-west lines, dotted
+    for (int k = -static_cast<int>(g.radius); k <= static_cast<int>(g.radius); k += 2) {
+        Put::dot(dots, g.cx, g.cy + k, dw, dh, gridColor);
+        Put::dot(dots, g.cx + k, g.cy, dw, dh, gridColor);
+    }
+    // trails
+    for (std::size_t i = 0; i < markers.size(); ++i) {
+        const Marker& m = markers[i];
+        const Rgb c = lerp(t.background, m.useColor ? m.color : t.accent, m.filled ? 0.6 : 0.35);
+        for (std::size_t k = 0; k < m.trail.size(); ++k) {
+            double x, y;
+            if (dotOf(g, m.trail[k].azimuth, m.trail[k].elevation, x, y)) Put::dot(dots, x, y, dw, dh, c);
+        }
+    }
+    dots.paint(p, g.x0, g.y0);
+    // compass letters just outside the horizon
+    const int midX = g.x0 + static_cast<int>(std::floor(g.cx / 2)), midY = g.y0 + static_cast<int>(std::floor(g.cy / 4));
+    const int top = g.y0 + static_cast<int>(std::floor((g.cy - g.radius) / 4)) - 1;
+    const int bottom = g.y0 + static_cast<int>(std::floor((g.cy + g.radius) / 4)) + 1;
+    const int left = g.x0 + static_cast<int>(std::floor((g.cx - g.radius) / 2)) - 1;
+    const int right = g.x0 + static_cast<int>(std::floor((g.cx + g.radius) / 2)) + 1;
+    p.text(midX, std::max(0, top), "N", t.text, Bold);
+    p.text(midX, std::min(p.height() - 1, bottom), "S", t.dim);
+    p.text(std::max(0, left), midY, "W", t.dim);
+    p.text(std::min(p.width() - 1, right), midY, "E", t.dim);
+    // ring labels, just right of the north line
+    for (std::size_t i = 1; i < circles.size(); ++i) {
+        if (circles[i].second) continue;
+        const double rr = g.radius * (90 - circles[i].first) / 90;
+        const int y = g.y0 + static_cast<int>(std::floor((g.cy - rr) / 4));
+        char text[8];
+        std::snprintf(text, sizeof text, "%.0f", circles[i].first);
+        if (y > top && y < midY) p.text(midX + 1, y, text, gridColor);
+    }
+    // markers, the selected one last (on top)
+    for (int pass = 0; pass < 2; ++pass)
+        for (std::size_t i = 0; i < markers.size(); ++i) {
+            const bool sel = static_cast<int>(i) == selected;
+            if (sel != (pass == 1)) continue;
+            int x, y;
+            if (!cellOf(markers[i].azimuth, markers[i].elevation, x, y)) continue;
+            const Marker& m = markers[i];
+            const int w = std::max(1, columns(m.label));
+            const Rgb c = m.useColor ? m.color : t.accent;
+            p.text(x - (w - 1) / 2, y, m.label, m.filled ? c : lerp(t.background, c, 0.5),
+                   static_cast<std::uint8_t>((sel ? Reverse : Plain) | (m.filled ? Bold : Plain)));
+        }
+    if (!title.empty()) p.text(0, 0, title, t.text, Bold);
+}
+
+bool PolarPlot::handle(const Event& e) {
+    if (e.type != terminal::EventType::Mouse || e.button != terminal::MouseButton::Left || e.action != terminal::MouseAction::Press)
+        return false;
+    const int i = markerAt(e.x, e.y);
+    if (i < 0) return false;
+    selected = i;
+    std::function<void(int)> cb = onSelect;  // (a copy: the callback may change the markers)
+    if (cb) cb(i);
+    return true;
 }
 
 // --------------------------------------------------------------- Timeline --

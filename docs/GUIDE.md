@@ -912,7 +912,8 @@ int main() {
 | `Waterfall` | a scrolling colour picture of rows of values (a spectrogram) | `addRow(std::vector<float>)`; `low` / `high` set the colour range |
 | `Gauge` | a round dial with colour zones; optionally a value the user types (checked against the range) | `setValue()`; `setRange()`, `setZones()`, `setLabel()`, `setUnits()`; `setEditable()`, `setOnChange()`, `setValidator()` |
 | `Heatmap` | a grid of values as colours | `setData(columns, rows, values)`, `setValue(column, row, v)` |
-| `Scatter` | points on a square plane (a constellation), coloured by density | `points` (`{x, y}`); `setRange()`, `setReferences()` |
+| `Scatter` | points on a square plane (a constellation), coloured by density | `points` (`{x, y}`); `setRange()`, `setReferences()`, `setCircles()` |
+| `PolarPlot` | a sky plot: markers at azimuth / elevation, rings, a mask, trails | `markers` (`Marker(az, el, label, color)`); `setMask()`, `onSelect` |
 | `Timeline` | lanes of spans along a time axis; click a span | `lanes`, `spans` (`Span(start, end, lane, label)`); `setRange()`, `setCursor()`, `onSelect` |
 | `MapView` (`maps.h`) | a map with lines, moving markers (arrow, label, trail), range rings; pan and zoom | `setLines()`, `markers`, `setCenter()`, `setSpanKm()`, `setHome()`, `setRings()`, `onSelect` |
 | `LevelMeter` | several level bars stacked (audio L / R) | `set(channel, value, text)` |

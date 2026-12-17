@@ -42,7 +42,7 @@ Conventions used below:
 - [richtext.h](#richtexth): [markup](#markup), [RichColor](#richcolor), [RichStyle](#richstyle), [RichSpan, RichLine](#richspan-richline), [parsing functions](#parsing-functions), [wrapping functions](#wrapping-functions), [drawing functions](#drawing-functions), [RichLabel](#richlabel)
 - [controls.h](#controlsh): [PopupList](#popuplist), [Dropdown](#dropdown), [SpinBox](#spinbox), [CheckList](#checklist), [TreeNode](#treenode), [TreeView](#treeview), [KeyValue](#keyvalue)
 - [form.h](#formh): [Form](#form)
-- [charts.h](#chartsh): [Heatmap](#heatmap), [Gauge](#gauge), [Scatter](#scatter), [Timeline](#timeline), [LogicView](#logicview)
+- [charts.h](#chartsh): [Heatmap](#heatmap), [Gauge](#gauge), [Scatter](#scatter), [PolarPlot](#polarplot), [Timeline](#timeline), [LogicView](#logicview)
 - [maps.h](#mapsh): [MapView](#mapview)
 - [export.h](#exporth): [ScreenshotOptions](#screenshotoptions), [screenshot functions](#screenshot-functions), [ChartImageOptions](#chartimageoptions), [chart export functions](#chart-export-functions), [ImageComposer](#imagecomposer)
 - [testing.h](#testingh): [TestScreen](#testscreen)
@@ -67,7 +67,7 @@ Conventions used below:
 | `richtext.h` | `gfx::ui` | rich text markup, `RichLabel` | widgets.h |
 | `controls.h` | `gfx::ui` | `Dropdown`, `PopupList`, `SpinBox`, `CheckList`, `TreeView`, `KeyValue` | widgets.h |
 | `form.h` | `gfx::ui` | `Form` | controls.h |
-| `charts.h` | `gfx::ui` | `Heatmap`, `Gauge`, `Scatter`, `Timeline`, `LogicView` | widgets.h |
+| `charts.h` | `gfx::ui` | `Heatmap`, `Gauge`, `Scatter`, `PolarPlot`, `Timeline`, `LogicView` | widgets.h |
 | `maps.h` | `gfx::ui` | `MapView` | widgets.h |
 | `export.h` | `gfx::ui` | screenshots, `renderImage()`, `ImageComposer` | widgets.h, png |
 | `testing.h` | `gfx::ui` | `TestScreen` | widgets.h |
@@ -1106,10 +1106,11 @@ cpu.update(load);                   // each frame: value + falling peak
 | Member | Meaning |
 |--------|---------|
 | `BarChart()` | |
-| `struct Bar { std::string label; double value; }` | one bar |
+| `struct Bar { std::string label; double value; Rgb color; bool useColor; }` | one bar: `Bar(label, value)` in the theme's accent, `Bar(label, value, color)` in its own colour; `{label, value}` still works |
 | `std::vector<Bar> bars` | the bars |
 | `double min, max` | range; equal = automatic |
 | `int barWidth, gap` | cells per bar and between bars (default 2, 1) |
+| `double reference` | a dim dotted tick in every gap at this value (a threshold); NaN (default) = none; never drawn over a bar |
 | Widget overrides | `draw` |
 
 ### Plot
@@ -2434,14 +2435,50 @@ iq.setPoints(cells).setReferences(qpsk).setRange(1.5).setTitle("QPSK");
 | `Scatter()` | empty, fitted range, axes on, density colouring (Inferno) |
 | `std::vector<Point> points` | the data (`Point{x, y}`) |
 | `std::vector<Point> references` | ideal positions, drawn as small crosses |
+| `struct Circle { double x, y, radius; Rgb color; bool useColor; std::string label; }` | a ring (an accuracy circle: CEP, 2DRMS); `Circle(x, y, radius, label)`; colour default the theme's dim; the label just outside the ring, upper right |
+| `std::vector<Circle> circles` | drawn under the points; a fitted range takes them in; NaN, infinite, non-positive or absurdly large ones are skipped |
 | `double range` | half-width of the square shown around (0, 0); 0 = fitted to the points |
 | `bool axes` | a dim cross through (0, 0) |
 | `bool density` | colour by count (default); false = one colour |
 | `Colormap colormap` | for density |
 | `Rgb color`, `bool useColor` | the single colour (density off); default the theme's accent |
 | `std::string title` | written top-left (empty: none) |
-| `setPoints`, `setReferences`, `setRange`, `setAxes`, `setDensity`, `setColormap`, `setColor`, `setTitle` | chainable setters for the fields |
+| `setPoints`, `setReferences`, `setCircles`, `setRange`, `setAxes`, `setDensity`, `setColormap`, `setColor`, `setTitle` | chainable setters for the fields |
 | Widget overrides | `preferredSize` (keeps the square: about 1 cell across per 2 down), `draw` |
+
+### PolarPlot
+
+A sky plot: the half sphere seen from above, the zenith in the middle, the
+horizon at the edge, north up and east right. Rings at chosen elevations
+(30 and 60 by default), a dotted ring at the elevation mask, a dotted cross
+through the zenith, N E S W around. Markers are labels (a satellite's
+number) at their azimuth and elevation, each in its own colour, bold when
+`filled`, dim when not (a predicted position); a marker may carry a trail
+(its path) in braille dots. A click on a marker calls `onSelect` with its
+index; the selected marker is drawn reversed. Directions below the horizon,
+or not finite, are not drawn.
+
+```cpp
+gfx::ui::PolarPlot sky;
+sky.setMask(10).setTitle("Sky");
+sky.markers.push_back(gfx::ui::PolarPlot::Marker(262, 41, "25", theme.good));
+sky.onSelect = [&](int i) { select(sky.markers[i].label); };
+```
+
+| Member | Meaning |
+|--------|---------|
+| `PolarPlot()` | rings at 30 and 60, no mask, nothing selected |
+| `struct Marker { double azimuth, elevation; std::string label; Rgb color; bool useColor; bool filled; std::vector<Step> trail; }` | degrees (azimuth from north through east); `Marker(az, el, label, color)`; `Step{azimuth, elevation}` oldest first |
+| `std::vector<Marker> markers` | drawn in order, the selected one last |
+| `std::vector<double> rings` | elevations of the rings, degrees |
+| `double mask` | elevation mask, degrees (<= 0 or NaN: none), a dotted ring in a dim warn colour |
+| `int selected` | index into markers (-1: none) |
+| `std::string title` | written top-left |
+| `std::function<void(int)> onSelect` | a click on a marker |
+| `bool cellOf(az, el, x, y) const` | the cell a direction is drawn at (false: not drawn) |
+| `int markerAt(x, y) const` | the marker drawn at a local cell, or -1 |
+| `setMask`, `setTitle` | chainable setters |
+| Widget overrides | `preferredSize` (round: about twice as many columns as rows), `draw`, `handle` |
 
 ### Timeline
 

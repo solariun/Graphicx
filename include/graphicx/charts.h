@@ -405,8 +405,19 @@ public:
     };
     Scatter();
 
+    // A ring around (x, y): an accuracy circle (CEP, 2DRMS), a tolerance.
+    struct Circle {
+        Circle() : x(0), y(0), radius(0), color(rgb(255, 255, 255)), useColor(false) {}
+        Circle(double cx, double cy, double r, const std::string& text = std::string())
+            : x(cx), y(cy), radius(r), color(rgb(255, 255, 255)), useColor(false), label(text) {}
+        double x, y, radius;
+        Rgb color;          // default: the theme's dim colour
+        bool useColor;
+        std::string label;  // written just outside the ring, upper right
+    };
     std::vector<Point> points;      // the data
     std::vector<Point> references;  // ideal positions, drawn as small crosses
+    std::vector<Circle> circles;    // drawn under the points; count in range fitting
     double range;                   // half-width of the square shown around (0, 0); 0 = fitted to the points
     bool axes;                      // a dim cross through (0, 0)
     bool density;                   // colour by count (default); false: one colour
@@ -417,6 +428,7 @@ public:
 
     Scatter& setPoints(const std::vector<Point>& p) { points = p; return *this; }
     Scatter& setReferences(const std::vector<Point>& r) { references = r; return *this; }
+    Scatter& setCircles(const std::vector<Circle>& c) { circles = c; return *this; }
     Scatter& setRange(double halfWidth) { range = halfWidth; return *this; }
     Scatter& setAxes(bool on = true) { axes = on; return *this; }
     Scatter& setDensity(bool on = true) { density = on; return *this; }
@@ -428,6 +440,68 @@ public:
     // and 4 down (terminal cells are about twice as tall as wide).
     Extent preferredSize(int availableWidth, int availableHeight) const;
     void draw(Painter& p, const Theme& t, bool focused);
+};
+
+// -------------------------------------------------------------- PolarPlot --
+
+// A sky plot: the half sphere seen from above, zenith in the middle, the
+// horizon at the edge, north up and east right (as a map).  Rings at
+// chosen elevations, a dim ring at the elevation mask, N E S W around.
+// Markers are labels (a satellite's number) placed at their azimuth and
+// elevation, each in its own colour; a marker may carry a trail (its path
+// over the last minutes) drawn as braille dots.  A click on a marker
+// selects it.
+//
+//     PolarPlot sky;
+//     sky.setMask(10).setTitle("Sky");
+//     sky.markers.push_back(PolarPlot::Marker(262, 41, "25", green));
+//     sky.onSelect = [&](int i) { pick(sky.markers[i].label); };
+class PolarPlot : public Widget {
+public:
+    struct Marker {
+        Marker() : azimuth(0), elevation(0), color(rgb(255, 255, 255)), useColor(false), filled(true) {}
+        Marker(double az, double el, const std::string& text, Rgb c)
+            : azimuth(az), elevation(el), label(text), color(c), useColor(true), filled(true) {}
+        double azimuth, elevation;  // degrees: azimuth from north through east, elevation above the horizon
+        std::string label;
+        Rgb color;                  // default: the theme's accent
+        bool useColor;
+        bool filled;                // false: drawn dim (a predicted, not received, position)
+        struct Step {
+            double azimuth, elevation;
+        };
+        std::vector<Step> trail;    // oldest first; dots
+    };
+    PolarPlot();
+
+    std::vector<Marker> markers;
+    std::vector<double> rings;  // elevations of the rings, degrees (default 30, 60)
+    double mask;                // elevation mask, degrees (NaN or <= 0: none)
+    int selected;               // index into markers (-1: none), drawn reversed
+    std::string title;          // written top-left
+    std::function<void(int)> onSelect;
+
+    PolarPlot& setMask(double degrees) { mask = degrees; return *this; }
+    PolarPlot& setTitle(const std::string& s) { title = s; return *this; }
+
+    // Cell of a direction inside a widget of the current bounds (false:
+    // below the horizon or not drawable).  Public for tests and tooltips.
+    bool cellOf(double azimuth, double elevation, int& x, int& y) const;
+    // The marker drawn at local cell (x, y), or -1.
+    int markerAt(int x, int y) const;
+
+    // Round on screen: about twice as many columns as rows.
+    Extent preferredSize(int availableWidth, int availableHeight) const;
+    void draw(Painter& p, const Theme& t, bool focused);
+    bool handle(const Event& e);
+
+private:
+    struct Geometry {
+        int x0, y0, cols, rows;  // the square of dots, in cells
+        double cx, cy, radius;   // in dots
+    };
+    Geometry geometry(int width, int height) const;
+    bool dotOf(const Geometry& g, double azimuth, double elevation, double& dx, double& dy) const;
 };
 
 // --------------------------------------------------------------- Timeline --

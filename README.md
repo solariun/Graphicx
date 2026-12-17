@@ -371,7 +371,7 @@ top. Programs with their own loop call `app.dispatch(event)` and
 | `RichLabel` (`richtext.h`) | text with `[b]bold[/b] [good]colors[/]` markup |
 | `Dropdown`, `SpinBox`, `CheckList`, `TreeView`, `KeyValue` (`controls.h`) | combo box, number with arrows, list of check boxes, tree, aligned properties |
 | `Form` (`form.h`) | labelled fields bound to your variables, laid out by itself |
-| `Heatmap`, `Gauge`, `Scatter`, `Timeline` (`charts.h`) | a grid of values in colour, a dial, a cloud of points (a constellation), lanes of spans along a time axis |
+| `Heatmap`, `Gauge`, `Scatter`, `PolarPlot`, `Timeline` (`charts.h`) | a grid of values in colour, a dial, a cloud of points (a constellation) with accuracy circles, a sky plot (azimuth / elevation), lanes of spans along a time axis |
 | `MapView` (`maps.h`) | a map of the earth: coastlines and borders you give it, markers that move live with arrows, labels and trails, range rings, pan and zoom |
 
 Every widget takes its colors from the `Theme`, so every theme works
@@ -542,7 +542,7 @@ include/graphicx/views.h      TextView, StripView, RasterView, ScrollView, Level
 include/graphicx/richtext.h   color markup, RichLabel
 include/graphicx/controls.h   Dropdown, SpinBox, CheckList, TreeView, KeyValue
 include/graphicx/form.h       Form
-include/graphicx/charts.h     Heatmap, Gauge, Scatter, Timeline
+include/graphicx/charts.h     Heatmap, Gauge, Scatter, PolarPlot, Timeline
 include/graphicx/maps.h       MapView
 include/graphicx/export.h     screenshots, chart images, ImageComposer
 include/graphicx/testing.h    TestScreen

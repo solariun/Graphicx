@@ -429,6 +429,29 @@ void testDocFixes() {
         check(screen.contains("6h") && screen.contains("12h") && screen.contains("18h"), "heatmap: empty labels do not hide the others",
               screen.text());
     }
+    // A focused widget the layout hides (a page switched away) takes no keys:
+    // they reach the actions (the program's arrows), as with nothing focused.
+    {
+        App app;
+        Tabs tabs;
+        tabs.tabs.push_back("One");
+        tabs.tabs.push_back("Two");
+        tabs.tabs.push_back("Three");
+        Label other("x");
+        bool shown = true;
+        int right = 0;
+        app.actions().add("right", "Right", [&]() { ++right; }).key(terminal::KeyRight);
+        app.setLayout(stack().add(Layout(tabs)).add(Layout(other)).page([&]() { return shown ? 0 : 1; }));
+        TestScreen screen(app, 30, 3);
+        app.focus(tabs);
+        screen.key(terminal::KeyRight);
+        const bool tabsTook = tabs.selected == 1 && right == 0;
+        shown = false;
+        screen.frame();
+        screen.key(terminal::KeyRight);
+        check(tabsTook && tabs.selected == 1 && right == 1, "a focused widget hidden by the layout takes no keys (they reach the actions)",
+              std::to_string(tabs.selected) + " / " + std::to_string(right));
+    }
     // CheckList: the first key starts on the first item.
     {
         App app;

@@ -574,6 +574,127 @@ void testScatter() {
     saveSample(screenshotWidget(app, s), "scatter.png");
 }
 
+void testScatterCircles() {
+    App app;
+    Scatter s;
+    std::vector<Scatter::Point> pts;
+    for (int i = 0; i < 300; ++i) {
+        Scatter::Point q = {1.5 * std::sin(i * 1.3), 1.5 * std::cos(i * 0.7)};
+        pts.push_back(q);
+    }
+    Rgb ring = rgb(10, 200, 30);
+    std::vector<Scatter::Circle> c;
+    c.push_back(Scatter::Circle(0, 0, 2, "CEP"));
+    Scatter::Circle big(0, 0, 4, "2DRMS");
+    big.color = ring;
+    big.useColor = true;
+    c.push_back(big);
+    s.setPoints(pts).setCircles(c).setAxes();
+    s.bounds = rect(0, 0, 30, 15);
+    app.add(s);
+    TestScreen screen(app, 30, 15);
+    check(screen.contains("CEP") && screen.contains("2DRMS"), "scatter circles: labels written", screen.text());
+    check(countCells(screen, ring) > 8, "scatter circles: a ring in its own colour");
+    // the range fits the largest circle: its dots reach the edge columns of the square
+    int leftmost = 99, rightmost = -1;
+    for (int y = 0; y < 15; ++y)
+        for (int x = 0; x < 30; ++x)
+            if (screen.at(x, y).fg == ring && screen.at(x, y).ch > 0x2800 && screen.at(x, y).ch <= 0x28FF) {
+                leftmost = std::min(leftmost, x);
+                rightmost = std::max(rightmost, x);
+            }
+    check(rightmost - leftmost >= 20, "scatter circles: the fitted range takes the circle in", std::to_string(rightmost - leftmost));
+    s.circles.push_back(Scatter::Circle(std::nan(""), 0, 1, "nan"));
+    s.circles.push_back(Scatter::Circle(0, 0, 1e300, "huge"));
+    s.circles.push_back(Scatter::Circle(0, 0, -1, "negative"));
+    s.range = 5;
+    screen.frame();
+    check(!screen.contains("nan") && !screen.contains("huge") && !screen.contains("negative"),
+          "scatter circles: NaN, huge and negative circles are skipped");
+    saveSample(screenshotWidget(app, s), "scatter-circles.png");
+}
+
+void testBarColors() {
+    App app;
+    BarChart b;
+    Rgb green = rgb(20, 220, 40), red = rgb(230, 30, 30);
+    b.bars.push_back(BarChart::Bar("01", 45, green));
+    b.bars.push_back(BarChart::Bar("02", 20, red));
+    BarChart::Bar plain = {"03", 30};
+    b.bars.push_back(plain);
+    b.min = 0;
+    b.max = 50;
+    b.reference = 25;
+    b.bounds = rect(0, 0, 12, 8);
+    app.add(b);
+    TestScreen screen(app, 12, 8);
+    const Theme& t = app.theme();
+    int g = 0, r = 0, a = 0, ticks = 0;
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 12; ++x) {
+            const Cell& c = screen.at(x, y);
+            if (c.ch == ' ' || c.ch == 0) continue;
+            if (c.fg == green || c.bg == green) ++g;
+            if (c.fg == red || c.bg == red) ++r;
+            if (c.fg == t.accent || c.bg == t.accent) ++a;
+            if (c.ch == 0x2508) ++ticks;
+        }
+    check(g > 0 && r > 0 && a > 0, "bar chart: each bar in its own colour, the plain one in the accent");
+    check(ticks >= 3, "bar chart: the reference drawn in the gaps", std::to_string(ticks));
+    check(screen.contains("01") && screen.contains("03"), "bar chart: labels");
+}
+
+void testPolarPlot() {
+    App app;
+    PolarPlot sky;
+    sky.setMask(10).setTitle("Sky");
+    Rgb green = rgb(20, 220, 40);
+    sky.markers.push_back(PolarPlot::Marker(0, 90, "Z", green));     // zenith
+    sky.markers.push_back(PolarPlot::Marker(90, 0, "E1", green));    // east horizon
+    sky.markers.push_back(PolarPlot::Marker(180, 45, "S45", green)); // south, half way
+    PolarPlot::Marker pred(270, 30, "P", green);
+    pred.filled = false;
+    for (int k = 0; k < 20; ++k) {
+        PolarPlot::Marker::Step st = {270.0 - k, 30 - k * 0.5};
+        pred.trail.push_back(st);
+    }
+    sky.markers.push_back(pred);
+    sky.markers.push_back(PolarPlot::Marker(45, -5, "below", green));  // under the horizon: not drawn
+    int picked = -1;
+    sky.onSelect = [&](int i) { picked = i; };
+    sky.bounds = rect(0, 0, 40, 20);
+    app.add(sky);
+    TestScreen screen(app, 40, 20);
+    int x, y;
+    check(screen.contains("N") && screen.contains("S") && screen.contains("E") && screen.contains("W"), "polar plot: compass letters");
+    check(screen.find("Z", x, y) && std::abs(x - 20) <= 1 && std::abs(y - 10) <= 1, "polar plot: the zenith in the middle",
+          std::to_string(x) + "," + std::to_string(y));
+    int ex = -1, ey = -1, sx = -1, sy = -1;
+    check(screen.find("E1", ex, ey) && ex > 30 && std::abs(ey - 10) <= 1, "polar plot: azimuth 90 on the right edge (east)");
+    check(screen.find("S45", sx, sy) && sy > 12 && sy < 18 && std::abs(sx - 19) <= 2, "polar plot: azimuth 180 below, half way out");
+    check(!screen.contains("below"), "polar plot: a marker under the horizon is not drawn");
+    check(screen.find("S45", sx, sy) && (screen.click(sx + 1, sy), picked == 2) && sky.selected == 2,
+          "polar plot: a click on a marker selects it (onSelect)");
+    check(screen.find("S45", sx, sy) && (screen.at(sx, sy).attrs & Reverse) != 0, "polar plot: the selected marker reversed");
+    picked = -1;
+    screen.click(1, 18);
+    check(picked == -1, "polar plot: a click on empty sky selects nothing");
+    check(screen.find("P", x, y) && screen.at(x, y).fg != green, "polar plot: a predicted (not filled) marker drawn dim");
+    int dots = 0;
+    for (int yy = 0; yy < 20; ++yy)
+        for (int xx = 0; xx < 40; ++xx)
+            if (screen.at(xx, yy).ch > 0x2800 && screen.at(xx, yy).ch <= 0x28FF) ++dots;
+    check(dots > 40, "polar plot: rings and trail as braille dots");
+    sky.markers.push_back(PolarPlot::Marker(std::nan(""), 40, "nan", green));
+    sky.bounds = rect(0, 0, 3, 2);
+    screen.frame();
+    check(true, "polar plot: NaN directions and a tiny area are drawn without trouble");
+    sky.bounds = rect(0, 0, 40, 20);
+    screen.frame();
+    check(!screen.contains("nan"), "polar plot: a NaN direction is not drawn");
+    saveSample(screenshotWidget(app, sky), "polar-plot.png");
+}
+
 void testTimeline() {
     App app;
     Timeline tl;
@@ -708,6 +829,9 @@ int main() {
     testHeatmap();
     testGauge();
     testScatter();
+    testScatterCircles();
+    testBarColors();
+    testPolarPlot();
     testTimeline();
     testLogicView();
     sampleScreen();
